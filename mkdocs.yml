@@ -1,0 +1,56 @@
+site_name: PlayP2P Documentation
+site_description: High-Performance P2P Game Tunnel Bridge powered by WebRTC
+site_author: PlayP2P Team
+repo_url: https://github.com/playp2p/playp2p
+theme:
+  name: material
+  palette:
+    - scheme: slate
+      primary: deep purple
+      accent: cyan
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+    - scheme: default
+      primary: deep purple
+      accent: cyan
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.expand
+    - navigation.top
+    - content.code.copy
+    - content.code.annotate
+
+markdown_extensions:
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - admonition
+  - pymdownx.details
+  - pymdownx.tabbed:
+      alternate_style: true
+  - tables
+  - attr_list
+
+nav:
+  - Início: index.md
+  - Como Funciona:
+      - Arquitetura P2P: architecture.md
+      - Engenharia de Performance: performance.md
+      - Comparativo (vs Essential/e4mc/ngrok): comparison.md
+  - Guias de Uso:
+      - Início Rápido: guides/quickstart.md
+      - Modo Desktop GUI: guides/gui-mode.md
+      - Modo Terminal TUI: guides/tui-mode.md
+      - Modo Servidor (Headless): guides/headless-mode.md
+  - Resolução de Problemas: troubleshooting.md

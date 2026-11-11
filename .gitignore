@@ -8,3 +8,7 @@ bin/
 # Test artifacts
 *.test
 *.out
+
+# Python venv for MkDocs
+.venv/
+site/
