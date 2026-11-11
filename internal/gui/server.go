@@ -3,14 +3,12 @@ package gui
 import (
 	"context"
 	"embed"
-	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
 	"sync"
 	"time"
 
-	"github.com/gorilla/websocket"
 	"playp2p/internal/logger"
 	"playp2p/internal/p2p"
 )
@@ -18,36 +16,35 @@ import (
 //go:embed web/*
 var webFS embed.FS
 
+// Server hosts the local web-based Desktop GUI and WebRTC peer orchestrator.
 type Server struct {
 	httpServer *http.Server
 	listener   net.Listener
+	hub        *WSHub
 	hostPeer   *p2p.HostPeer
 	clientPeer *p2p.ClientPeer
 	log        *logger.Logger
-	upgrader   websocket.Upgrader
-	wsClients  map[*websocket.Conn]bool
-	wsMu       sync.Mutex
+	mu         sync.RWMutex
 	actualURL  string
 }
 
+// NewServer initializes the GUI server.
 func NewServer(l *logger.Logger) *Server {
 	if l == nil {
 		l = logger.DefaultLogger
 	}
 	return &Server{
-		log:       l,
-		wsClients: make(map[*websocket.Conn]bool),
-		upgrader: websocket.Upgrader{
-			CheckOrigin: func(r *http.Request) bool { return true },
-		},
+		log: l,
+		hub: NewWSHub(l),
 	}
 }
 
+// Start binds the listener, registers routes, and starts telemetry broadcast.
 func (s *Server) Start(port int) (string, error) {
 	listenAddr := fmt.Sprintf("127.0.0.1:%d", port)
 	ln, err := net.Listen("tcp", listenAddr)
 	if err != nil {
-		return "", fmt.Errorf("bind GUI server: %w", err)
+		return "", fmt.Errorf("bind GUI server on %s: %w", listenAddr, err)
 	}
 	s.listener = ln
 	s.actualURL = fmt.Sprintf("http://%s", ln.Addr().String())
@@ -62,27 +59,13 @@ func (s *Server) Start(port int) (string, error) {
 
 	s.httpServer = &http.Server{Handler: mux}
 
-	// Forward logger entries over WebSocket
+	// Forward system logs to GUI clients
 	s.log.Subscribe(func(entry logger.LogEntry) {
-		s.broadcastWS("log", entry)
+		s.hub.Broadcast("log", entry)
 	})
 
-	// Periodic stats tick broadcast
-	go func() {
-		ticker := time.NewTicker(1 * time.Second)
-		defer ticker.Stop()
-		for range ticker.C {
-			var snap p2p.StatsSnapshot
-			if s.hostPeer != nil {
-				s.hostPeer.Stats().Tick()
-				snap = s.hostPeer.Stats().Snapshot()
-			} else if s.clientPeer != nil {
-				s.clientPeer.Stats().Tick()
-				snap = s.clientPeer.Stats().Snapshot()
-			}
-			s.broadcastWS("stats", snap)
-		}
-	}()
+	// Start live telemetry ticker
+	go s.startTelemetryTicker()
 
 	go func() {
 		_ = s.httpServer.Serve(ln)
@@ -92,166 +75,43 @@ func (s *Server) Start(port int) (string, error) {
 	return s.actualURL, nil
 }
 
-func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
-	content, err := webFS.ReadFile("web/index.html")
-	if err != nil {
-		http.Error(w, "Asset not found", http.StatusNotFound)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write(content)
-}
+func (s *Server) startTelemetryTicker() {
+	ticker := time.NewTicker(1 * time.Second)
+	defer ticker.Stop()
 
-func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
-	conn, err := s.upgrader.Upgrade(w, r, nil)
-	if err != nil {
-		return
-	}
-	s.wsMu.Lock()
-	s.wsClients[conn] = true
-	s.wsMu.Unlock()
-
-	// Pre-fill existing logs
-	for _, entry := range s.log.Entries() {
-		_ = conn.WriteJSON(map[string]any{"type": "log", "data": entry})
-	}
-
-	go func() {
-		defer func() {
-			s.wsMu.Lock()
-			delete(s.wsClients, conn)
-			s.wsMu.Unlock()
-			_ = conn.Close()
-		}()
-		for {
-			if _, _, err := conn.ReadMessage(); err != nil {
-				return
-			}
+	for range ticker.C {
+		s.mu.RLock()
+		var snap p2p.StatsSnapshot
+		if s.hostPeer != nil {
+			s.hostPeer.Stats().Tick()
+			snap = s.hostPeer.Stats().Snapshot()
+		} else if s.clientPeer != nil {
+			s.clientPeer.Stats().Tick()
+			snap = s.clientPeer.Stats().Snapshot()
 		}
-	}()
-}
+		s.mu.RUnlock()
 
-func (s *Server) broadcastWS(msgType string, data any) {
-	payload := map[string]any{"type": msgType, "data": data}
-	s.wsMu.Lock()
-	defer s.wsMu.Unlock()
-	for c := range s.wsClients {
-		_ = c.WriteJSON(payload)
+		s.hub.Broadcast("stats", snap)
 	}
 }
 
-func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
-	var snap p2p.StatsSnapshot
-	if s.hostPeer != nil {
-		snap = s.hostPeer.Stats().Snapshot()
-	} else if s.clientPeer != nil {
-		snap = s.clientPeer.Stats().Snapshot()
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(snap)
-}
-
-func (s *Server) handleHostInit(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Port int `json:"port"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Port <= 0 {
-		req.Port = 25565
-	}
-
+func (s *Server) cleanupPeersLocked() {
 	if s.hostPeer != nil {
 		_ = s.hostPeer.Close()
+		s.hostPeer = nil
 	}
 	if s.clientPeer != nil {
 		_ = s.clientPeer.Close()
+		s.clientPeer = nil
 	}
-
-	hp := p2p.NewHostPeer(p2p.HostConfig{
-		GamePort: req.Port,
-		Logger:   s.log,
-	})
-	s.hostPeer = hp
-
-	token, err := hp.Init(context.Background())
-	if err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"token": token})
 }
 
-func (s *Server) handleHostAnswer(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Token string `json:"token"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Token == "" {
-		http.Error(w, "missing token", http.StatusBadRequest)
-		return
-	}
-
-	if s.hostPeer == nil {
-		http.Error(w, "host peer not initialized", http.StatusBadRequest)
-		return
-	}
-
-	if err := s.hostPeer.ConnectRemoteAnswer(req.Token); err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"success": true})
-}
-
-func (s *Server) handleJoinInit(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Port  int    `json:"port"`
-		Token string `json:"token"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Token == "" {
-		http.Error(w, "missing token or port", http.StatusBadRequest)
-		return
-	}
-	if req.Port <= 0 {
-		req.Port = 25565
-	}
-
-	if s.hostPeer != nil {
-		_ = s.hostPeer.Close()
-	}
-	if s.clientPeer != nil {
-		_ = s.clientPeer.Close()
-	}
-
-	cp := p2p.NewClientPeer(p2p.ClientConfig{
-		LocalPort:  req.Port,
-		OfferToken: req.Token,
-		Logger:     s.log,
-	})
-	s.clientPeer = cp
-
-	answerToken, err := cp.Init(context.Background())
-	if err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"token": answerToken})
-}
-
+// Stop gracefully shuts down active peers and the HTTP server.
 func (s *Server) Stop() {
-	if s.hostPeer != nil {
-		_ = s.hostPeer.Close()
-	}
-	if s.clientPeer != nil {
-		_ = s.clientPeer.Close()
-	}
+	s.mu.Lock()
+	s.cleanupPeersLocked()
+	s.mu.Unlock()
+
 	if s.httpServer != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()

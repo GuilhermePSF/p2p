@@ -11,22 +11,24 @@ import (
 	"playp2p/internal/logger"
 )
 
+// HostConfig defines parameters for hosting a game room.
 type HostConfig struct {
 	GamePort int
 	Logger   *logger.Logger
 }
 
+// HostPeer manages the host-side P2P WebRTC session and bridges incoming player streams to the local game.
 type HostPeer struct {
 	cfg        HostConfig
-	pc         *webrtc.PeerConnection
+	session    *Session
 	stats      *StatsTracker
+	codec      *TokenCodec
 	log        *logger.Logger
-	ctx        context.Context
-	cancel     context.CancelFunc
 	offerToken string
 	mu         sync.RWMutex
 }
 
+// NewHostPeer instantiates a new HostPeer.
 func NewHostPeer(cfg HostConfig) *HostPeer {
 	l := cfg.Logger
 	if l == nil {
@@ -35,37 +37,59 @@ func NewHostPeer(cfg HostConfig) *HostPeer {
 	return &HostPeer{
 		cfg:   cfg,
 		stats: NewStatsTracker(),
+		codec: NewTokenCodec(),
 		log:   l,
 	}
 }
 
-// Init creates the peer connection, gathers ICE candidates, and produces the Offer token.
+// Init creates the WebRTC session, configures data handlers, and returns the compressed Offer token.
 func (h *HostPeer) Init(ctx context.Context) (string, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	h.ctx, h.cancel = context.WithCancel(ctx)
-
-	pc, err := NewPeerConnection(EngineConfig{Logger: h.log})
+	session, err := NewSession(ctx, h.log)
 	if err != nil {
-		return "", fmt.Errorf("create peer connection: %w", err)
+		return "", fmt.Errorf("init session: %w", err)
 	}
-	h.pc = pc
+	h.session = session
 
-	// Control channel for latency monitoring
-	ctrlDC, err := pc.CreateDataChannel("control", nil)
+	h.setupControlChannel(session)
+	h.setupPlayerChannels(session)
+	h.setupStateMonitoring(session)
+
+	offer, err := session.CreateOffer()
 	if err != nil {
-		_ = pc.Close()
-		return "", fmt.Errorf("create control channel: %w", err)
+		_ = session.Close()
+		return "", fmt.Errorf("create offer: %w", err)
+	}
+
+	token, err := h.codec.Encode(*offer)
+	if err != nil {
+		_ = session.Close()
+		return "", fmt.Errorf("encode token: %w", err)
+	}
+
+	h.offerToken = token
+	return token, nil
+}
+
+// setupControlChannel initializes the dedicated heartbeat channel for latency tracking.
+func (h *HostPeer) setupControlChannel(session *Session) {
+	ctrlDC, err := session.CreateDataChannel("control")
+	if err != nil {
+		h.log.Warn("Failed to create control channel: %v", err)
+		return
 	}
 
 	ctrlDC.OnOpen(func() {
 		h.log.P2P("Control channel open. Starting latency monitor...")
-		go MeasurePing(h.ctx, ctrlDC, h.stats)
+		go StartHeartbeat(session.Context(), ctrlDC, h.stats)
 	})
+}
 
-	// Handle incoming game data channels from players
-	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
+// setupPlayerChannels listens for incoming player stream channels and bridges them to the local game server.
+func (h *HostPeer) setupPlayerChannels(session *Session) {
+	session.OnDataChannel(func(dc *webrtc.DataChannel) {
 		label := dc.Label()
 		if label == "control" {
 			return
@@ -76,99 +100,67 @@ func (h *HostPeer) Init(ctx context.Context) (string, error) {
 
 		dc.OnOpen(func() {
 			gameAddr := fmt.Sprintf("127.0.0.1:%d", h.cfg.GamePort)
-			tcpConn, dialErr := net.DialTimeout("tcp", gameAddr, 3*time.Second)
-			if dialErr != nil {
-				h.log.Error("Failed to connect to local game server (%s): %v", gameAddr, dialErr)
+			tcpConn, err := net.DialTimeout("tcp", gameAddr, 3*time.Second)
+			if err != nil {
+				h.log.Error("Failed to connect to local game server (%s): %v", gameAddr, err)
 				_ = dc.Close()
 				h.stats.ConnClosed()
 				return
 			}
 
 			h.log.Info("Piping player %s <-> local game server %s", label, gameAddr)
-
 			go func() {
 				defer h.stats.ConnClosed()
-				PipeDataChannel(h.ctx, tcpConn, dc, h.stats, false)
+				PipeDataChannel(session.Context(), tcpConn, dc, h.stats, false)
 			}()
 		})
 	})
+}
 
-	pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
+// setupStateMonitoring updates telemetry on connection state changes.
+func (h *HostPeer) setupStateMonitoring(session *Session) {
+	session.OnStateChange(func(state webrtc.PeerConnectionState) {
 		h.log.P2P("P2P Connection State: %s", state.String())
 		h.stats.SetStatus(state.String())
 	})
-
-	// Create Offer
-	offer, err := pc.CreateOffer(nil)
-	if err != nil {
-		_ = pc.Close()
-		return "", fmt.Errorf("create offer: %w", err)
-	}
-
-	gatherComplete := webrtc.GatheringCompletePromise(pc)
-	if err := pc.SetLocalDescription(offer); err != nil {
-		_ = pc.Close()
-		return "", fmt.Errorf("set local description: %w", err)
-	}
-
-	h.log.Info("Gathering STUN & local ICE candidates...")
-	select {
-	case <-gatherComplete:
-		h.log.Info("ICE candidate gathering complete.")
-	case <-time.After(5 * time.Second):
-		h.log.Warn("ICE gathering timed out, proceeding with collected candidates.")
-	}
-
-	token, err := EncodeSession(*pc.LocalDescription())
-	if err != nil {
-		_ = pc.Close()
-		return "", fmt.Errorf("encode session: %w", err)
-	}
-	h.offerToken = token
-	return token, nil
 }
 
-// ConnectRemoteAnswer applies the remote player's answer token.
+// ConnectRemoteAnswer decodes and applies the player's Answer token to complete hole punching.
 func (h *HostPeer) ConnectRemoteAnswer(answerToken string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	if h.pc == nil {
-		return fmt.Errorf("peer connection not initialized")
+	if h.session == nil {
+		return ErrSessionNotInitialized
 	}
 
-	answer, err := DecodeSession(answerToken)
+	answer, err := h.codec.Decode(answerToken)
 	if err != nil {
 		return fmt.Errorf("decode answer token: %w", err)
 	}
 
-	if err := h.pc.SetRemoteDescription(*answer); err != nil {
-		return fmt.Errorf("set remote description: %w", err)
-	}
-
-	h.log.Info("Answer applied! Hole punching P2P tunnel...")
-	return nil
+	return h.session.ApplyRemoteAnswer(*answer)
 }
 
-func (h *HostPeer) Close() error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-
-	if h.cancel != nil {
-		h.cancel()
-	}
-	if h.pc != nil {
-		return h.pc.Close()
-	}
-	return nil
-}
-
+// Stats returns the active statistics tracker.
 func (h *HostPeer) Stats() *StatsTracker {
 	return h.stats
 }
 
+// OfferToken returns the generated offer token.
 func (h *HostPeer) OfferToken() string {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return h.offerToken
+}
+
+// Close gracefully terminates the host peer and active session.
+func (h *HostPeer) Close() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	if h.session != nil {
+		return h.session.Close()
+	}
+	return nil
 }

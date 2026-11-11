@@ -1,0 +1,66 @@
+package p2p
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/pion/webrtc/v4"
+)
+
+func TestTokenCodec(t *testing.T) {
+	codec := NewTokenCodec()
+	sampleSDP := "v=0\r\no=- 12345 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 127.0.0.1\r\na=mid:0\r\na=sctp-port:5000\r\n"
+
+	// 1. Test Offer
+	offer := webrtc.SessionDescription{
+		Type: webrtc.SDPTypeOffer,
+		SDP:  sampleSDP,
+	}
+
+	token, err := codec.Encode(offer)
+	if err != nil {
+		t.Fatalf("Encode offer: %v", err)
+	}
+	if !strings.HasPrefix(token, OfferPrefix) {
+		t.Errorf("expected %s prefix, got: %s", OfferPrefix, token)
+	}
+
+	decoded, err := codec.Decode(token)
+	if err != nil {
+		t.Fatalf("Decode offer token: %v", err)
+	}
+	if decoded.Type != webrtc.SDPTypeOffer {
+		t.Errorf("expected SDPTypeOffer, got: %v", decoded.Type)
+	}
+	if decoded.SDP != sampleSDP {
+		t.Fatalf("expected sdp %q, got %q", sampleSDP, decoded.SDP)
+	}
+
+	// 2. Test Answer
+	answer := webrtc.SessionDescription{
+		Type: webrtc.SDPTypeAnswer,
+		SDP:  sampleSDP,
+	}
+
+	ansToken, err := codec.Encode(answer)
+	if err != nil {
+		t.Fatalf("Encode answer: %v", err)
+	}
+	if !strings.HasPrefix(ansToken, AnswerPrefix) {
+		t.Errorf("expected %s prefix, got: %s", AnswerPrefix, ansToken)
+	}
+
+	decodedAns, err := codec.Decode(ansToken)
+	if err != nil {
+		t.Fatalf("Decode answer token: %v", err)
+	}
+	if decodedAns.Type != webrtc.SDPTypeAnswer {
+		t.Errorf("expected SDPTypeAnswer, got: %v", decodedAns.Type)
+	}
+
+	// 3. Test Invalid Token
+	_, err = codec.Decode("invalid-garbage-token")
+	if err == nil {
+		t.Errorf("expected error decoding invalid token, got nil")
+	}
+}

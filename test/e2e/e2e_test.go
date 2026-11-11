@@ -1,4 +1,4 @@
-package p2p
+package e2e_test
 
 import (
 	"bytes"
@@ -10,12 +10,14 @@ import (
 	"time"
 
 	"playp2p/internal/logger"
+	"playp2p/internal/p2p"
 )
 
+// startMockTCPEcho starts a TCP echo server to emulate a game server like Minecraft.
 func startMockTCPEcho(t *testing.T) (net.Listener, int) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		t.Fatalf("listen mock: %v", err)
+		t.Fatalf("listen mock game server: %v", err)
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
 
@@ -37,7 +39,7 @@ func startMockTCPEcho(t *testing.T) (net.Listener, int) {
 func getFreePort(t *testing.T) int {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		t.Fatalf("free port: %v", err)
+		t.Fatalf("get free port: %v", err)
 	}
 	defer ln.Close()
 	return ln.Addr().(*net.TCPAddr).Port
@@ -49,12 +51,12 @@ func TestP2PEndToEnd(t *testing.T) {
 
 	testLogger := logger.NewLogger(50)
 
-	// 1. Mock Game Server (Echo)
+	// 1. Start Mock Game Server (Echo)
 	mockLn, gamePort := startMockTCPEcho(t)
 	defer mockLn.Close()
 
-	// 2. Host Peer
-	host := NewHostPeer(HostConfig{
+	// 2. Start Host Peer
+	host := p2p.NewHostPeer(p2p.HostConfig{
 		GamePort: gamePort,
 		Logger:   testLogger,
 	})
@@ -62,12 +64,12 @@ func TestP2PEndToEnd(t *testing.T) {
 
 	offerToken, err := host.Init(ctx)
 	if err != nil {
-		t.Fatalf("host init: %v", err)
+		t.Fatalf("host init failed: %v", err)
 	}
 
-	// 3. Client Peer
+	// 3. Start Client Peer
 	clientPort := getFreePort(t)
-	client := NewClientPeer(ClientConfig{
+	client := p2p.NewClientPeer(p2p.ClientConfig{
 		LocalPort:  clientPort,
 		OfferToken: offerToken,
 		Logger:     testLogger,
@@ -76,25 +78,25 @@ func TestP2PEndToEnd(t *testing.T) {
 
 	answerToken, err := client.Init(ctx)
 	if err != nil {
-		t.Fatalf("client init: %v", err)
+		t.Fatalf("client init failed: %v", err)
 	}
 
-	// 4. Complete Signaling
+	// 4. Complete Signaling Handshake
 	if err := host.ConnectRemoteAnswer(answerToken); err != nil {
-		t.Fatalf("host connect answer: %v", err)
+		t.Fatalf("host connect answer failed: %v", err)
 	}
 
-	// Wait for P2P connection to settle
+	// Wait for WebRTC connection to reach connected state
 	time.Sleep(300 * time.Millisecond)
 
-	// 5. Connect local TCP game client to Client Peer's loopback port
+	// 5. Connect local TCP game client to Client Peer loopback
 	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", clientPort), 3*time.Second)
 	if err != nil {
 		t.Fatalf("dial client loopback: %v", err)
 	}
 	defer conn.Close()
 
-	// Wait for DataChannel to establish and open
+	// Wait for DataChannel handshake
 	time.Sleep(300 * time.Millisecond)
 
 	payload := []byte("Minecraft-P2P-Direct-Packet-0123456789")
@@ -110,7 +112,7 @@ func TestP2PEndToEnd(t *testing.T) {
 	}
 
 	if !bytes.Equal(reply, payload) {
-		t.Fatalf("expected '%s', got '%s'", payload, reply)
+		t.Fatalf("expected echo %q, got %q", payload, reply)
 	}
 
 	// 6. Verify stats
