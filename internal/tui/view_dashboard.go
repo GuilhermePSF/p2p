@@ -82,8 +82,9 @@ func (a *App) renderDashboardView() string {
 	b.WriteString(a.viewport.View())
 	b.WriteString("\n")
 
-	footer := fmt.Sprintf("%s Copy Token  •  %s Back to Menu  •  %s Quit",
+	footer := fmt.Sprintf("%s Copy Token  •  %s Yank  •  %s Back to Menu  •  %s Quit",
 		KeyStyle.Render("[c]"),
+		KeyStyle.Render("[ctrl+y]"),
 		KeyStyle.Render("[esc]"),
 		KeyStyle.Render("[q]"),
 	)

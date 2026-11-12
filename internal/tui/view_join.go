@@ -114,7 +114,7 @@ func (a *App) renderJoinView() string {
 		b.WriteString("\n\n")
 	}
 
-	footer := fmt.Sprintf("%s Back to Menu  •  %s Switch Input",
+	footer := fmt.Sprintf("%s Back/Blur  •  %s Switch Focus",
 		KeyStyle.Render("[esc]"),
 		KeyStyle.Render("Tab"),
 	)

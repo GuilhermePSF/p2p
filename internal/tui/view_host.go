@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/atotto/clipboard"
 	tea "github.com/charmbracelet/bubbletea"
 	"playp2p/internal/p2p"
 )
@@ -33,13 +34,24 @@ func (a *App) handleHostKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "tab", "down":
 		if a.hostStep == HostStepOfferReady {
-			a.focusIdx = (a.focusIdx + 1) % 2
+			a.focusIdx = (a.focusIdx + 1) % 3
 			a.updateFocus()
 			return a, nil
 		}
 	case "shift+tab", "up":
 		if a.hostStep == HostStepOfferReady {
-			a.focusIdx = (a.focusIdx - 1 + 2) % 2
+			a.focusIdx = (a.focusIdx - 1 + 3) % 3
+			a.updateFocus()
+			return a, nil
+		}
+	case " ":
+		// Space on focused copy button
+		if a.hostStep == HostStepOfferReady && a.focusIdx == 0 {
+			if a.generatedToken != "" {
+				_ = clipboard.WriteAll(a.generatedToken)
+				a.showToast("Offer copied to clipboard!", false)
+			}
+			a.focusIdx = 1
 			a.updateFocus()
 			return a, nil
 		}
@@ -56,6 +68,16 @@ func (a *App) handleHostKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			a.portInput.Blur()
 			return a, generateHostOfferCmd(hp)
 		} else if a.hostStep == HostStepOfferReady {
+			if a.focusIdx == 0 {
+				// Copy button activated
+				if a.generatedToken != "" {
+					_ = clipboard.WriteAll(a.generatedToken)
+					a.showToast("Offer copied to clipboard!", false)
+				}
+				a.focusIdx = 1
+				a.updateFocus()
+				return a, nil
+			}
 			ans := strings.TrimSpace(a.answerInput.Value())
 			if ans == "" {
 				a.showToast("Paste player's answer token first", true)
@@ -72,11 +94,7 @@ func (a *App) handleHostKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		a.portInput, cmd = a.portInput.Update(msg)
 		cmds = append(cmds, cmd)
 	} else if a.hostStep == HostStepOfferReady {
-		if a.focusIdx == 0 {
-			var cmd tea.Cmd
-			a.portInput, cmd = a.portInput.Update(msg)
-			cmds = append(cmds, cmd)
-		} else {
+		if a.focusIdx == 1 {
 			var cmd tea.Cmd
 			a.answerInput, cmd = a.answerInput.Update(msg)
 			cmds = append(cmds, cmd)
@@ -109,19 +127,33 @@ func (a *App) renderHostView() string {
 
 	case HostStepOfferReady:
 		b.WriteString(BadgeConnected.Render(" OFFER READY "))
-		b.WriteString(fmt.Sprintf("  (Press %s to copy)\n", KeyStyle.Render("[c]")))
+		b.WriteString("\n\n")
+
 		tokenPreview := a.generatedToken
-		if len(tokenPreview) > 48 {
-			tokenPreview = tokenPreview[:48] + "..."
+		if len(tokenPreview) > 52 {
+			tokenPreview = tokenPreview[:52] + "..."
 		}
+		b.WriteString("Invite Token (share with player):\n")
 		b.WriteString(CardMutedStyle.Render(tokenPreview))
+		b.WriteString("\n\n")
+
+		if a.focusIdx == 0 {
+			b.WriteString(ButtonActive.Render("[ Copy Offer Token ]"))
+			b.WriteString(KeyStyle.Render(" <- focused (press Enter, Space, or [c])"))
+		} else {
+			b.WriteString(ButtonInactive.Render("[ Copy Offer Token ]"))
+		}
 		b.WriteString("\n\n")
 
 		b.WriteString("Paste Player's Answer Token:\n")
 		b.WriteString(a.answerInput.View())
 		b.WriteString("\n\n")
 
-		b.WriteString(ButtonActive.Render("[Enter] Connect P2P Tunnel"))
+		if a.focusIdx == 2 {
+			b.WriteString(ButtonActive.Render("[ Connect P2P Tunnel ]"))
+		} else {
+			b.WriteString(ButtonInactive.Render("[ Connect P2P Tunnel ]"))
+		}
 		b.WriteString("\n\n")
 
 	case HostStepConnecting:
@@ -138,9 +170,10 @@ func (a *App) renderHostView() string {
 		b.WriteString("\n\n")
 	}
 
-	footer := fmt.Sprintf("%s Back to Menu  •  %s Switch Input",
+	footer := fmt.Sprintf("%s Back/Blur  •  %s Switch Focus  •  %s Yank Token",
 		KeyStyle.Render("[esc]"),
 		KeyStyle.Render("Tab"),
+		KeyStyle.Render("[ctrl+y]"),
 	)
 	b.WriteString(FooterStyle.Render(footer))
 

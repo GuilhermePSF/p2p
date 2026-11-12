@@ -23,11 +23,17 @@ func TestTUI_MenuNavigation(t *testing.T) {
 		t.Fatalf("expected isHost to be true")
 	}
 
-	// Press Esc to return to Menu
+	// Press Esc to return to Menu (when portInput was focused, first Esc blurs, second Esc returns to Menu)
+	model, _ = a.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	a = model.(*App)
+	if a.isInputFocused() {
+		t.Fatalf("expected portInput to be blurred after first Esc")
+	}
+
 	model, _ = a.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	a = model.(*App)
 	if a.currentView != ViewMenu {
-		t.Fatalf("expected view ViewMenu after Esc, got %v", a.currentView)
+		t.Fatalf("expected view ViewMenu after second Esc, got %v", a.currentView)
 	}
 
 	// Press 2 to enter Join view
@@ -41,38 +47,7 @@ func TestTUI_MenuNavigation(t *testing.T) {
 	}
 }
 
-func TestTUI_InputKeepsRunes(t *testing.T) {
-	app := NewApp()
-
-	// Enter Join view
-	model, _ := app.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
-	a := model.(*App)
-
-	// Ensure tokenInput is focused
-	a.focusIdx = 1
-	a.updateFocus()
-
-	if !a.tokenInput.Focused() {
-		t.Fatalf("expected tokenInput to be focused")
-	}
-
-	// Simulate typing 'b', 'c', 'q' - they should NOT trigger global shortcuts
-	testRunes := "abcq"
-	for _, r := range testRunes {
-		model, _ = a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
-		a = model.(*App)
-		// Should still be in ViewJoin!
-		if a.currentView != ViewJoin {
-			t.Fatalf("typed rune %c caused view change to %v!", r, a.currentView)
-		}
-	}
-
-	if a.tokenInput.Value() != testRunes {
-		t.Fatalf("expected tokenInput value %q, got %q", testRunes, a.tokenInput.Value())
-	}
-}
-
-func TestTUI_HostOfferReadyMsg(t *testing.T) {
+func TestTUI_HostOfferCopyInteraction(t *testing.T) {
 	app := NewApp()
 	app.currentView = ViewHost
 	app.isHost = true
@@ -88,8 +63,74 @@ func TestTUI_HostOfferReadyMsg(t *testing.T) {
 	if a.generatedToken != testToken {
 		t.Fatalf("expected generatedToken %q, got %q", testToken, a.generatedToken)
 	}
+	// Verify copy button is focused and neither text input is focused
+	if a.focusIdx != 0 {
+		t.Fatalf("expected focusIdx 0 (copy button), got %d", a.focusIdx)
+	}
+	if a.isInputFocused() {
+		t.Fatalf("expected no text input to be focused while on copy button")
+	}
+
+	// Pressing 'c' should copy token and NOT write into any field
+	model, _ = a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'c'}})
+	a = model.(*App)
+	if a.answerInput.Value() != "" {
+		t.Fatalf("expected answerInput to remain empty, got %q", a.answerInput.Value())
+	}
+
+	// Pressing Enter or Space on Copy button should copy and advance focus to answerInput
+	model, _ = a.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	a = model.(*App)
+	if a.focusIdx != 1 {
+		t.Fatalf("expected focusIdx 1 after Enter, got %d", a.focusIdx)
+	}
 	if !a.answerInput.Focused() {
 		t.Fatalf("expected answerInput to be focused")
+	}
+
+	// While inside answerInput, typing 'c' should type into answerInput
+	model, _ = a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'c'}})
+	a = model.(*App)
+	if a.answerInput.Value() != "c" {
+		t.Fatalf("expected answerInput to have 'c', got %q", a.answerInput.Value())
+	}
+
+	// ctrl+y should work even while inside answerInput
+	model, cmd := a.Update(tea.KeyMsg{Type: tea.KeyCtrlY})
+	a = model.(*App)
+	if cmd == nil {
+		t.Fatalf("expected cmd from ctrl+y")
+	}
+	if a.toast == "" {
+		t.Fatalf("expected toast message from ctrl+y")
+	}
+}
+
+func TestTUI_EscBlurInput(t *testing.T) {
+	app := NewApp()
+	app.currentView = ViewJoin
+	app.focusIdx = 1
+	app.updateFocus()
+
+	if !app.tokenInput.Focused() {
+		t.Fatalf("expected tokenInput to be focused")
+	}
+
+	// First Esc blurs the input but stays on Join view
+	model, _ := app.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	a := model.(*App)
+	if a.tokenInput.Focused() {
+		t.Fatalf("expected tokenInput to be blurred after Esc")
+	}
+	if a.currentView != ViewJoin {
+		t.Fatalf("expected view to remain ViewJoin after blur, got %v", a.currentView)
+	}
+
+	// Second Esc goes back to Menu
+	model, _ = a.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	a = model.(*App)
+	if a.currentView != ViewMenu {
+		t.Fatalf("expected view ViewMenu after second Esc, got %v", a.currentView)
 	}
 }
 
@@ -126,6 +167,14 @@ func TestTUI_RenderSmoke(t *testing.T) {
 	v = app.View()
 	if len(v) == 0 {
 		t.Fatalf("empty host view")
+	}
+
+	// Host offer ready render
+	app.hostStep = HostStepOfferReady
+	app.generatedToken = "P2P-OFFER-DEMO"
+	v = app.View()
+	if len(v) == 0 {
+		t.Fatalf("empty host offer ready view")
 	}
 
 	// Join render

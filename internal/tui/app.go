@@ -186,10 +186,11 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, nil
 		}
 		a.generatedToken = msg.Token
+		_ = clipboard.WriteAll(msg.Token)
 		a.hostStep = HostStepOfferReady
-		a.focusIdx = 1
-		a.answerInput.Focus()
-		a.showToast("Offer generated! Press [c] to copy.", false)
+		a.focusIdx = 0 // Focus on [ Copy Offer Token ] button
+		a.updateFocus()
+		a.showToast("Offer copied to clipboard! Send to player.", false)
 		return a, nil
 
 	case HostAnswerConnectedMsg:
@@ -294,7 +295,22 @@ func (a *App) handleGlobalKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 		a.cleanup()
 		return tea.Quit, true
 
+	case "ctrl+y":
+		if a.generatedToken != "" {
+			_ = clipboard.WriteAll(a.generatedToken)
+			a.showToast("Token copied to clipboard!", false)
+			return tea.Tick(2*time.Second, func(t time.Time) tea.Msg {
+				return ClearToastMsg{}
+			}), true
+		}
+
 	case "esc":
+		if a.isInputFocused() {
+			a.portInput.Blur()
+			a.tokenInput.Blur()
+			a.answerInput.Blur()
+			return nil, true
+		}
 		if a.currentView != ViewMenu {
 			a.cleanup()
 			a.currentView = ViewMenu
@@ -325,10 +341,14 @@ func (a *App) updateFocus() {
 	a.answerInput.Blur()
 
 	if a.currentView == ViewHost {
-		if a.focusIdx == 0 {
-			a.portInput.Focus()
-		} else if a.focusIdx == 1 {
-			a.answerInput.Focus()
+		if a.hostStep == HostStepInputPort {
+			if a.focusIdx == 0 {
+				a.portInput.Focus()
+			}
+		} else if a.hostStep == HostStepOfferReady {
+			if a.focusIdx == 1 {
+				a.answerInput.Focus()
+			}
 		}
 	} else if a.currentView == ViewJoin {
 		if a.focusIdx == 0 {
