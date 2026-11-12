@@ -23,28 +23,53 @@ func (a *App) renderDashboardView() string {
 		snap = a.stats.Snapshot()
 	}
 
-	pingBadge := BadgeConnected.Render(fmt.Sprintf(" ⚡ %d ms ", snap.PingMs))
-	statusBadge := BadgeConnecting.Render(fmt.Sprintf(" %s ", snap.Status))
-	if snap.Status == "connected" {
+	var statusBadge string
+	switch strings.ToLower(snap.Status) {
+	case "connected":
 		statusBadge = BadgeConnected.Render(" CONNECTED ")
+	case "failed", "closed":
+		statusBadge = BadgeError.Render(" " + strings.ToUpper(snap.Status) + " ")
+	default:
+		statusBadge = BadgeConnecting.Render(" " + strings.ToUpper(snap.Status) + " ")
 	}
 
-	header := lipgloss.JoinHorizontal(lipgloss.Center, modeBadge, " ", statusBadge, " ", pingBadge)
+	var pingText string
+	if snap.PingMs > 0 {
+		pingText = CardValueStyle.Render(fmt.Sprintf("RTT: %d ms", snap.PingMs))
+	} else {
+		pingText = CardMutedStyle.Render("RTT: --")
+	}
+
+	header := lipgloss.JoinHorizontal(lipgloss.Center, modeBadge, "  ", statusBadge, "  ", pingText)
 	if a.toast != "" {
-		header = lipgloss.JoinHorizontal(lipgloss.Center, header, "  ", ToastStyle.Render(a.toast))
+		if a.toastIsErr {
+			header = lipgloss.JoinHorizontal(lipgloss.Center, header, "  ", ToastErrorStyle.Render(" "+a.toast+" "))
+		} else {
+			header = lipgloss.JoinHorizontal(lipgloss.Center, header, "  ", ToastStyle.Render(" "+a.toast+" "))
+		}
 	}
 	b.WriteString(header)
 	b.WriteString("\n\n")
 
-	if !a.isHost && a.generatedToken != "" {
-		b.WriteString(fmt.Sprintf("Your Answer Token (Send to Host - Press %s to copy):\n", KeyStyle.Render("[c]")))
-		b.WriteString(CardMutedStyle.Render(fmt.Sprintf("%s...\n\n", a.generatedToken[:min(50, len(a.generatedToken))])))
+	if !a.isHost {
+		if a.generatedToken != "" {
+			tokenPreview := a.generatedToken
+			if len(tokenPreview) > 52 {
+				tokenPreview = tokenPreview[:52] + "..."
+			}
+			b.WriteString(fmt.Sprintf("Your Answer Token (Send to Host - press %s to copy):\n", KeyStyle.Render("[c]")))
+			b.WriteString(CardMutedStyle.Render(tokenPreview))
+			b.WriteString("\n")
+		}
+		b.WriteString(CardValueStyle.Render(fmt.Sprintf("> Loopback listener active on 127.0.0.1:%s (point game client here)\n\n", a.portInput.Value())))
+	} else {
+		b.WriteString(CardValueStyle.Render(fmt.Sprintf("> Local game port: %s bridged over P2P\n\n", a.portInput.Value())))
 	}
 
 	metrics := fmt.Sprintf(
-		"Ping: %s | Active: %d | Up: %s (%s) | Down: %s (%s)",
+		"Latency: %s  |  Active: %s  |  Up: %s (%s)  |  Down: %s (%s)",
 		CardValueStyle.Render(fmt.Sprintf("%d ms", snap.PingMs)),
-		snap.ActiveConns,
+		CardValueStyle.Render(fmt.Sprintf("%d", snap.ActiveConns)),
 		CardValueStyle.Render(p2p.FormatBytes(snap.UpstreamBytes)),
 		CardMutedStyle.Render(p2p.FormatRate(snap.UpstreamRate)),
 		CardValueStyle.Render(p2p.FormatBytes(snap.DownstreamBytes)),
@@ -53,13 +78,13 @@ func (a *App) renderDashboardView() string {
 	b.WriteString(metrics)
 	b.WriteString("\n\n")
 
-	b.WriteString(CardTitleStyle.Render("📜 Live Real-Time Logs\n"))
+	b.WriteString(CardTitleStyle.Render("EVENT LOGS\n"))
 	b.WriteString(a.viewport.View())
 	b.WriteString("\n")
 
-	footer := fmt.Sprintf("%s Copy Token  •  %s Stop & Back  •  %s Quit",
+	footer := fmt.Sprintf("%s Copy Token  •  %s Back to Menu  •  %s Quit",
 		KeyStyle.Render("[c]"),
-		KeyStyle.Render("[b]"),
+		KeyStyle.Render("[esc]"),
 		KeyStyle.Render("[q]"),
 	)
 	b.WriteString(FooterStyle.Render(footer))

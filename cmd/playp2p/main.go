@@ -19,6 +19,7 @@ import (
 func main() {
 	tuiMode := flag.Bool("tui", false, "Run in interactive Terminal UI (TUI) mode")
 	headlessMode := flag.Bool("headless", false, "Run in headless CLI mode without any UI")
+	noBrowser := flag.Bool("no-browser", false, "Start GUI server without opening default browser")
 	guiPort := flag.Int("gui-port", 38241, "Local port for the desktop GUI server")
 
 	// Headless CLI flags
@@ -45,12 +46,12 @@ func main() {
 		return
 	}
 
-	// Mode 3: Default Desktop GUI (Cross-platform native window)
-	runGUI(*guiPort, log)
+	// Mode 3: Default Desktop GUI
+	runGUI(*guiPort, *noBrowser, log)
 }
 
-func runGUI(port int, log *logger.Logger) {
-	fmt.Println("🚀 Starting PlayP2P Desktop GUI...")
+func runGUI(port int, noBrowser bool, log *logger.Logger) {
+	fmt.Println("Starting PlayP2P Web GUI...")
 
 	server := gui.NewServer(log)
 	url, err := server.Start(port)
@@ -63,11 +64,12 @@ func runGUI(port int, log *logger.Logger) {
 		}
 	}
 
-	fmt.Printf("✔ GUI active at: %s\n", url)
-	fmt.Println("Opening desktop application window...")
+	fmt.Printf("GUI server listening on: %s\n", url)
 
-	if err := gui.OpenAppWindow(url); err != nil {
-		fmt.Printf("Note: Could not open browser window automatically (%v). Please open %s in your browser.\n", err, url)
+	if !noBrowser {
+		if err := gui.OpenBrowser(url); err != nil {
+			fmt.Printf("Could not open browser automatically (%v). Please open %s\n", err, url)
+		}
 	}
 
 	fmt.Println("Press Ctrl+C to stop.")

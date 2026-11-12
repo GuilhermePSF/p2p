@@ -3,41 +3,47 @@ package tui
 import "github.com/charmbracelet/lipgloss"
 
 var (
-	ColorPrimary   = lipgloss.Color("#7D56F4")
-	ColorSecondary = lipgloss.Color("#00D2FF")
-	ColorSuccess   = lipgloss.Color("#04B575")
-	ColorWarning   = lipgloss.Color("#FFB86C")
-	ColorDanger    = lipgloss.Color("#FF5555")
-	ColorMuted     = lipgloss.Color("#6272A4")
-	ColorWhite     = lipgloss.Color("#F8F8F2")
+	ColorWhite   = lipgloss.Color("#ffffff")
+	ColorText    = lipgloss.Color("#e5e7eb")
+	ColorMuted   = lipgloss.Color("#6b7280")
+	ColorDim     = lipgloss.Color("#374151")
+	ColorAccent  = lipgloss.Color("#38bdf8")
+	ColorPurple  = lipgloss.Color("#a78bfa")
+	ColorSuccess = lipgloss.Color("#4ade80")
+	ColorWarning = lipgloss.Color("#fbbf24")
+	ColorDanger  = lipgloss.Color("#f87171")
 
 	AppStyle = lipgloss.NewStyle().Padding(1, 2)
 
 	TitleStyle = lipgloss.NewStyle().
 			Bold(true).
-			Foreground(ColorPrimary).
-			MarginBottom(1)
+			Foreground(ColorWhite)
 
 	SubtitleStyle = lipgloss.NewStyle().
 			Foreground(ColorMuted).
 			MarginBottom(1)
 
+	BorderBox = lipgloss.NewStyle().
+			BorderStyle(lipgloss.NormalBorder()).
+			BorderForeground(ColorDim).
+			Padding(0, 1)
+
 	BadgeHost = lipgloss.NewStyle().
 			Bold(true).
-			Background(ColorPrimary).
-			Foreground(ColorWhite).
+			Background(ColorAccent).
+			Foreground(lipgloss.Color("#000000")).
 			Padding(0, 1)
 
 	BadgePlayer = lipgloss.NewStyle().
 			Bold(true).
-			Background(ColorSecondary).
+			Background(ColorPurple).
 			Foreground(lipgloss.Color("#000000")).
 			Padding(0, 1)
 
 	BadgeConnected = lipgloss.NewStyle().
 			Bold(true).
 			Background(ColorSuccess).
-			Foreground(ColorWhite).
+			Foreground(lipgloss.Color("#000000")).
 			Padding(0, 1)
 
 	BadgeConnecting = lipgloss.NewStyle().
@@ -46,9 +52,15 @@ var (
 			Foreground(lipgloss.Color("#000000")).
 			Padding(0, 1)
 
+	BadgeError = lipgloss.NewStyle().
+			Bold(true).
+			Background(ColorDanger).
+			Foreground(ColorWhite).
+			Padding(0, 1)
+
 	CardTitleStyle = lipgloss.NewStyle().
 			Bold(true).
-			Foreground(ColorSecondary)
+			Foreground(ColorAccent)
 
 	CardValueStyle = lipgloss.NewStyle().
 			Bold(true).
@@ -60,15 +72,13 @@ var (
 	ButtonActive = lipgloss.NewStyle().
 			Bold(true).
 			Foreground(lipgloss.Color("#000000")).
-			Background(ColorSecondary).
-			Padding(0, 2).
-			MarginRight(1)
+			Background(ColorText).
+			Padding(0, 2)
 
 	ButtonInactive = lipgloss.NewStyle().
-			Foreground(ColorWhite).
-			Background(lipgloss.Color("#44475A")).
-			Padding(0, 2).
-			MarginRight(1)
+			Foreground(ColorMuted).
+			Background(ColorDim).
+			Padding(0, 2)
 
 	FooterStyle = lipgloss.NewStyle().
 			Foreground(ColorMuted).
@@ -76,11 +86,17 @@ var (
 
 	KeyStyle = lipgloss.NewStyle().
 			Bold(true).
-			Foreground(ColorSecondary)
+			Foreground(ColorAccent)
 
 	ToastStyle = lipgloss.NewStyle().
 			Bold(true).
 			Foreground(lipgloss.Color("#000000")).
 			Background(ColorSuccess).
+			Padding(0, 1)
+
+	ToastErrorStyle = lipgloss.NewStyle().
+			Bold(true).
+			Foreground(ColorWhite).
+			Background(ColorDanger).
 			Padding(0, 1)
 )
