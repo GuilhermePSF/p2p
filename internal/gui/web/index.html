@@ -2,185 +2,311 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>PlayP2P - High Performance P2P Game Tunnel</title>
+  <title>PLAYP2P // Terminal Bridge</title>
   <style>
-    :root {
-      --bg: #0d1117;
-      --card-bg: #161b22;
-      --border: #30363d;
-      --primary: #7d56f4;
-      --primary-hover: #906bf9;
-      --cyan: #00d2ff;
-      --green: #04b575;
-      --amber: #ffb86c;
-      --danger: #ff5555;
-      --text: #f0f6fc;
-      --text-muted: #8b949e;
+    @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&display=swap');
+    * { box-sizing: border-box; margin: 0; padding: 0; border-radius: 0 !important; }
+    body {
+      background: #0c0d10;
+      color: #d1d5db;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 13px;
+      padding: 18px;
+      line-height: 1.5;
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
-    body { background-color: var(--bg); color: var(--text); padding: 20px; min-height: 100vh; display: flex; flex-direction: column; }
-    header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 16px; border-bottom: 1px solid var(--border); margin-bottom: 20px; }
-    .logo { font-size: 1.4rem; font-weight: 800; color: var(--primary); display: flex; align-items: center; gap: 8px; }
-    .logo span { color: var(--cyan); }
-    .badges { display: flex; gap: 10px; align-items: center; }
-    .badge { font-size: 0.75rem; font-weight: 700; padding: 4px 10px; border-radius: 20px; text-transform: uppercase; letter-spacing: 0.5px; }
-    .badge-status { background: #21262d; border: 1px solid var(--border); color: var(--text-muted); }
-    .badge-ping { background: rgba(4, 181, 117, 0.15); border: 1px solid var(--green); color: var(--green); }
-    
-    .tabs { display: flex; gap: 8px; margin-bottom: 20px; }
-    .tab-btn { background: var(--card-bg); border: 1px solid var(--border); color: var(--text-muted); padding: 10px 20px; border-radius: 8px; cursor: pointer; font-weight: 600; transition: all 0.2s; }
-    .tab-btn.active { background: var(--primary); color: white; border-color: var(--primary); }
-    .tab-btn:hover:not(.active) { background: #21262d; color: var(--text); }
-
-    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 20px; }
-    @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
-
-    .card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 10px; padding: 20px; }
-    .card-title { font-size: 1.1rem; font-weight: 700; margin-bottom: 14px; color: var(--text); display: flex; align-items: center; gap: 8px; }
-    
-    label { display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 6px; color: var(--text-muted); }
-    input[type="number"], input[type="text"], textarea {
-      width: 100%; background: #090d13; border: 1px solid var(--border); border-radius: 6px; color: var(--text);
-      padding: 10px 12px; font-size: 0.95rem; margin-bottom: 12px; outline: none; transition: border 0.2s;
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid #222;
+      padding-bottom: 10px;
+      margin-bottom: 16px;
     }
-    input:focus, textarea:focus { border-color: var(--primary); }
-    textarea { resize: vertical; min-height: 80px; font-family: monospace; font-size: 0.8rem; }
+    .brand { font-weight: 700; color: #fff; font-size: 14px; letter-spacing: 0.5px; }
+    .status-bar { font-size: 12px; color: #777; display: flex; gap: 14px; }
+    .status-bar span { font-weight: 700; }
+    #statusVal { color: #4ade80; }
+    #pingVal { color: #60a5fa; }
+
+    .nav {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 16px;
+    }
+    .nav-btn {
+      background: #141518;
+      border: 1px solid #2b2b2e;
+      color: #888;
+      padding: 6px 14px;
+      cursor: pointer;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .nav-btn.active {
+      background: #e5e7eb;
+      color: #0c0d10;
+      border-color: #e5e7eb;
+    }
+    .nav-btn:hover:not(.active) {
+      background: #1f2024;
+      color: #ccc;
+    }
+
+    .main-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+    @media (max-width: 800px) {
+      .main-grid { grid-template-columns: 1fr; }
+    }
+
+    fieldset {
+      border: 1px solid #26272b;
+      background: #111216;
+      padding: 14px;
+      margin-bottom: 14px;
+    }
+    legend {
+      color: #999;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 0 4px;
+      letter-spacing: 0.5px;
+    }
+
+    label {
+      display: block;
+      color: #888;
+      font-size: 11px;
+      margin-bottom: 4px;
+      text-transform: uppercase;
+      font-weight: 600;
+    }
+    input[type="number"], textarea {
+      width: 100%;
+      background: #060608;
+      border: 1px solid #2b2b2e;
+      color: #fff;
+      font-family: inherit;
+      font-size: 12px;
+      padding: 7px 9px;
+      margin-bottom: 10px;
+      outline: none;
+    }
+    input:focus, textarea:focus {
+      border-color: #555;
+    }
+    textarea {
+      resize: vertical;
+      min-height: 55px;
+    }
 
     button.btn {
-      background: var(--primary); color: white; border: none; border-radius: 6px; padding: 10px 16px;
-      font-weight: 600; cursor: pointer; transition: background 0.2s; width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px;
+      background: #18191e;
+      border: 1px solid #333;
+      color: #fff;
+      padding: 7px 12px;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-block;
     }
-    button.btn:hover { background: var(--primary-hover); }
-    button.btn-secondary { background: #21262d; color: var(--text); border: 1px solid var(--border); }
-    button.btn-secondary:hover { background: #30363d; }
-    button.btn-copy { margin-top: -6px; margin-bottom: 12px; }
-
-    .metrics-bar { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 20px; }
-    @media (max-width: 600px) { .metrics-bar { grid-template-columns: 1fr 1fr; } }
-    .metric { background: var(--card-bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
-    .metric-label { font-size: 0.75rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700; margin-bottom: 4px; }
-    .metric-val { font-size: 1.2rem; font-weight: 800; color: var(--cyan); }
-    .metric-sub { font-size: 0.75rem; color: var(--text-muted); margin-top: 2px; }
-
-    .logs-box {
-      background: #090d13; border: 1px solid var(--border); border-radius: 8px; padding: 12px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 0.82rem; height: 180px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px;
+    button.btn:hover {
+      background: #282930;
     }
-    .log-line { display: flex; gap: 8px; line-height: 1.4; }
-    .log-time { color: var(--text-muted); min-width: 65px; }
-    .tag-INFO { color: var(--cyan); font-weight: 700; }
-    .tag-P2P { color: var(--green); font-weight: 700; }
-    .tag-CONN { color: var(--amber); font-weight: 700; }
-    .tag-ERROR { color: var(--danger); font-weight: 700; }
+    button.btn-primary {
+      background: #e5e7eb;
+      color: #0c0d10;
+      border-color: #e5e7eb;
+    }
+    button.btn-primary:hover {
+      background: #fff;
+    }
+    button.btn-block {
+      width: 100%;
+      margin-bottom: 10px;
+    }
 
-    .toast { position: fixed; bottom: 20px; right: 20px; background: var(--green); color: black; font-weight: 700; padding: 10px 18px; border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,0.5); opacity: 0; pointer-events: none; transition: opacity 0.3s; }
-    .toast.show { opacity: 1; }
+    .telemetry-row {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    @media (max-width: 600px) {
+      .telemetry-row { grid-template-columns: 1fr 1fr; }
+    }
+    .stat-box {
+      border: 1px solid #26272b;
+      background: #090a0c;
+      padding: 8px 10px;
+    }
+    .stat-key {
+      font-size: 10px;
+      color: #666;
+      text-transform: uppercase;
+      font-weight: 600;
+    }
+    .stat-value {
+      font-size: 15px;
+      font-weight: 700;
+      color: #fff;
+      margin-top: 2px;
+    }
+    .stat-rate {
+      font-size: 10px;
+      color: #777;
+    }
+
+    #logs {
+      background: #060608;
+      border: 1px solid #222;
+      padding: 10px;
+      height: 160px;
+      overflow-y: auto;
+      font-size: 11px;
+      color: #999;
+      line-height: 1.4;
+    }
+    .log-line { margin-bottom: 2px; word-break: break-all; }
+    .log-t { color: #555; }
+    .tag-INFO { color: #60a5fa; }
+    .tag-P2P { color: #4ade80; }
+    .tag-CONN { color: #fbbf24; }
+    .tag-ERROR { color: #f87171; }
+
+    #toast {
+      position: fixed;
+      bottom: 14px;
+      right: 14px;
+      background: #e5e7eb;
+      color: #000;
+      border: 1px solid #fff;
+      padding: 6px 12px;
+      font-size: 11px;
+      font-weight: 700;
+      display: none;
+    }
+    #toast.show { display: block; }
   </style>
 </head>
 <body>
 
   <header>
-    <div class="logo">⚡ PLAY<span>P2P</span></div>
-    <div class="badges">
-      <div id="statusBadge" class="badge badge-status">READY</div>
-      <div id="pingBadge" class="badge badge-ping">⚡ 0 ms</div>
+    <div class="brand">PLAYP2P // TERMINAL BRIDGE</div>
+    <div class="status-bar">
+      <div>STATUS: <span id="statusVal">INITIALIZING</span></div>
+      <div>PING: <span id="pingVal">--</span></div>
     </div>
   </header>
 
-  <div class="tabs">
-    <button id="tabHost" class="tab-btn active" onclick="switchTab('host')">🎮 Host Game (Server)</button>
-    <button id="tabJoin" class="tab-btn" onclick="switchTab('join')">🕹️ Join Game (Player)</button>
+  <div class="nav">
+    <button id="navHost" class="nav-btn active" onclick="setMode('host')">[1] HOST (SERVER)</button>
+    <button id="navJoin" class="nav-btn" onclick="setMode('join')">[2] JOIN (PLAYER)</button>
   </div>
 
-  <div class="grid">
-    <!-- Panel 1: Setup Form -->
-    <div class="card" id="hostCard">
-      <div class="card-title">1. Create P2P Game Room</div>
-      <label>Local Game Port:</label>
-      <input type="number" id="hostPort" value="25565" min="1" max="65535">
-      <button class="btn" onclick="initHost()">Generate Host Invite Code</button>
+  <div class="main-grid">
+    <!-- Left Column: Setup forms -->
+    <div>
+      <!-- Host View -->
+      <fieldset id="panelHost">
+        <legend>[ HOST CONFIGURATION ]</legend>
+        <label>Local Game Port:</label>
+        <input type="number" id="hostPort" value="25565" min="1" max="65535">
+        <button class="btn btn-primary btn-block" onclick="initHost()">GENERATE INVITE TOKEN</button>
 
-      <div id="hostStep2" style="display: none; margin-top: 16px;">
-        <label>Your Host Invite Code (Share with your friend):</label>
-        <textarea id="hostOfferToken" readonly></textarea>
-        <button class="btn btn-secondary btn-copy" onclick="copyHostOffer()">📋 Copy Invite Code</button>
+        <div id="hostStep2" style="display: none; margin-top: 10px;">
+          <label>Your Invite Token (Send to Player):</label>
+          <textarea id="hostOffer" readonly></textarea>
+          <button class="btn btn-block" onclick="copyText('hostOffer', 'Invite token copied')">COPY INVITE TOKEN</button>
 
-        <label style="margin-top: 10px;">Paste Player's Answer Code here:</label>
-        <textarea id="hostAnswerToken" placeholder="Paste P2P-ANSWER-... here"></textarea>
-        <button class="btn" onclick="submitHostAnswer()">Connect P2P Tunnel</button>
-      </div>
+          <label style="margin-top: 6px;">Player Answer Token:</label>
+          <textarea id="hostAnswer" placeholder="Paste P2P-ANSWER-... here"></textarea>
+          <button class="btn btn-primary btn-block" onclick="submitAnswer()">CONNECT P2P TUNNEL</button>
+        </div>
+      </fieldset>
+
+      <!-- Join View -->
+      <fieldset id="panelJoin" style="display: none;">
+        <legend>[ JOIN CONFIGURATION ]</legend>
+        <label>Local Loopback Port:</label>
+        <input type="number" id="joinPort" value="25565" min="1" max="65535">
+
+        <label>Paste Host Invite Token:</label>
+        <textarea id="joinOffer" placeholder="Paste P2P-OFFER-... here"></textarea>
+        <button class="btn btn-primary btn-block" onclick="initJoin()">GENERATE ANSWER TOKEN</button>
+
+        <div id="joinStep2" style="display: none; margin-top: 10px;">
+          <label>Your Answer Token (Send to Host):</label>
+          <textarea id="joinAnswer" readonly></textarea>
+          <button class="btn btn-block" onclick="copyText('joinAnswer', 'Answer token copied')">COPY ANSWER TOKEN</button>
+          <div style="font-size: 11px; color: #4ade80; margin-top: 6px;">
+            > Point game client to: <strong>localhost:<span id="displayPort">25565</span></strong>
+          </div>
+        </div>
+      </fieldset>
     </div>
 
-    <div class="card" id="joinCard" style="display: none;">
-      <div class="card-title">1. Join Remote Game Room</div>
-      <label>Local Game Loopback Port:</label>
-      <input type="number" id="joinPort" value="25565" min="1" max="65535">
-
-      <label>Paste Host's Invite Code:</label>
-      <textarea id="joinOfferToken" placeholder="Paste P2P-OFFER-... here"></textarea>
-      <button class="btn" onclick="initJoin()">Generate Join Answer Code</button>
-
-      <div id="joinStep2" style="display: none; margin-top: 16px;">
-        <label>Your Join Answer Code (Send this back to Host):</label>
-        <textarea id="joinAnswerToken" readonly></textarea>
-        <button class="btn btn-secondary btn-copy" onclick="copyJoinAnswer()">📋 Copy Answer Code</button>
-        <p style="font-size: 0.85rem; color: var(--green); margin-top: 10px; font-weight: 600;">
-          ✔ Point your game to: <span style="color: white; text-decoration: underline;">localhost:25565</span>
-        </p>
-      </div>
-    </div>
-
-    <!-- Panel 2: Telemetry -->
-    <div class="card">
-      <div class="card-title">Live P2P Telemetry</div>
-      <div class="metrics-bar">
-        <div class="metric">
-          <div class="metric-label">Latency (Ping)</div>
-          <div class="metric-val" id="metricPing">0 ms</div>
-          <div class="metric-sub">Direct P2P</div>
+    <!-- Right Column: Telemetry & Logs -->
+    <div>
+      <fieldset>
+        <legend>[ TELEMETRY ]</legend>
+        <div class="telemetry-row">
+          <div class="stat-box">
+            <div class="stat-key">Latency</div>
+            <div class="stat-value" id="statPing">--</div>
+            <div class="stat-rate">Direct RTT</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-key">Players</div>
+            <div class="stat-value" id="statConns">0</div>
+            <div class="stat-rate">Active sockets</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-key">Upload</div>
+            <div class="stat-value" id="statUp">0 B</div>
+            <div class="stat-rate" id="statUpRate">0 B/s</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-key">Download</div>
+            <div class="stat-value" id="statDown">0 B</div>
+            <div class="stat-rate" id="statDownRate">0 B/s</div>
+          </div>
         </div>
-        <div class="metric">
-          <div class="metric-label">Connected</div>
-          <div class="metric-val" id="metricConns">0</div>
-          <div class="metric-sub">Active players</div>
-        </div>
-        <div class="metric">
-          <div class="metric-label">Upload</div>
-          <div class="metric-val" id="metricUp">0 B</div>
-          <div class="metric-sub" id="metricUpRate">0 B/s</div>
-        </div>
-        <div class="metric">
-          <div class="metric-label">Download</div>
-          <div class="metric-val" id="metricDown">0 B</div>
-          <div class="metric-sub" id="metricDownRate">0 B/s</div>
-        </div>
-      </div>
 
-      <div class="card-title" style="margin-top: 10px; font-size: 0.95rem;">Real-time Connection Logs</div>
-      <div class="logs-box" id="logsBox"></div>
+        <label>[ EVENT LOGS ]</label>
+        <div id="logs"></div>
+      </fieldset>
     </div>
   </div>
 
-  <div id="toast" class="toast">Copied to clipboard!</div>
+  <div id="toast"></div>
 
   <script>
-    let activeTab = 'host';
-
-    function switchTab(tab) {
-      activeTab = tab;
-      document.getElementById('tabHost').classList.toggle('active', tab === 'host');
-      document.getElementById('tabJoin').classList.toggle('active', tab === 'join');
-      document.getElementById('hostCard').style.display = tab === 'host' ? 'block' : 'none';
-      document.getElementById('joinCard').style.display = tab === 'join' ? 'block' : 'none';
+    function setMode(mode) {
+      document.getElementById('navHost').classList.toggle('active', mode === 'host');
+      document.getElementById('navJoin').classList.toggle('active', mode === 'join');
+      document.getElementById('panelHost').style.display = mode === 'host' ? 'block' : 'none';
+      document.getElementById('panelJoin').style.display = mode === 'join' ? 'block' : 'none';
     }
 
     function showToast(msg) {
       const t = document.getElementById('toast');
       t.innerText = msg;
       t.classList.add('show');
-      setTimeout(() => t.classList.remove('show'), 2500);
+      setTimeout(() => t.classList.remove('show'), 2000);
+    }
+
+    function copyText(elemId, toastMsg) {
+      const val = document.getElementById(elemId).value;
+      if (val) {
+        navigator.clipboard.writeText(val);
+        showToast(toastMsg || 'Copied to clipboard');
+      }
     }
 
     async function initHost() {
@@ -193,9 +319,9 @@
         });
         const data = await res.json();
         if (data.token) {
-          document.getElementById('hostOfferToken').value = data.token;
+          document.getElementById('hostOffer').value = data.token;
           document.getElementById('hostStep2').style.display = 'block';
-          showToast('Invite code generated!');
+          showToast('Offer token generated');
         } else {
           alert('Error: ' + data.error);
         }
@@ -204,9 +330,9 @@
       }
     }
 
-    async function submitHostAnswer() {
-      const token = document.getElementById('hostAnswerToken').value.trim();
-      if (!token) return alert('Please paste the answer code first');
+    async function submitAnswer() {
+      const token = document.getElementById('hostAnswer').value.trim();
+      if (!token) return alert('Paste answer token first');
       try {
         const res = await fetch('/api/host/answer', {
           method: 'POST',
@@ -215,7 +341,7 @@
         });
         const data = await res.json();
         if (data.success) {
-          showToast('Answer applied! Connecting P2P tunnel...');
+          showToast('Answer applied. Connecting P2P tunnel...');
         } else {
           alert('Error: ' + data.error);
         }
@@ -226,8 +352,8 @@
 
     async function initJoin() {
       const port = parseInt(document.getElementById('joinPort').value, 10);
-      const token = document.getElementById('joinOfferToken').value.trim();
-      if (!token) return alert('Please paste the Host invite code');
+      const token = document.getElementById('joinOffer').value.trim();
+      if (!token) return alert('Paste Host invite token first');
 
       try {
         const res = await fetch('/api/join/init', {
@@ -237,82 +363,56 @@
         });
         const data = await res.json();
         if (data.token) {
-          document.getElementById('joinAnswerToken').value = data.token;
+          document.getElementById('joinAnswer').value = data.token;
+          document.getElementById('displayPort').innerText = port;
           document.getElementById('joinStep2').style.display = 'block';
-          showToast('Answer code generated! Send it back to Host.');
+          showToast('Answer token generated');
         } else {
           alert('Error: ' + data.error);
         }
       } catch (e) {
-        alert('Request failed: ' + e);
+        alert('Error: ' + e);
       }
     }
 
-    function copyHostOffer() {
-      const val = document.getElementById('hostOfferToken').value;
-      navigator.clipboard.writeText(val);
-      showToast('Invite code copied to clipboard!');
+    function formatBytes(b) {
+      if (!b || b < 1024) return (b || 0) + ' B';
+      const u = ['KB', 'MB', 'GB'];
+      let i = -1;
+      do { b /= 1024; ++i; } while (b >= 1024 && i < u.length - 1);
+      return b.toFixed(1) + ' ' + u[i];
     }
 
-    function copyJoinAnswer() {
-      const val = document.getElementById('joinAnswerToken').value;
-      navigator.clipboard.writeText(val);
-      showToast('Answer code copied to clipboard!');
-    }
-
-    // Connect WebSocket for live telemetry & log events
     function connectWS() {
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
       const ws = new WebSocket(`${proto}//${location.host}/ws`);
 
-      ws.onmessage = (event) => {
-        const msg = JSON.parse(event.data);
+      ws.onmessage = (e) => {
+        const msg = JSON.parse(e.data);
         if (msg.type === 'log') {
-          addLogLine(msg.data);
+          const l = msg.data;
+          const box = document.getElementById('logs');
+          const d = document.createElement('div');
+          d.className = 'log-line';
+          const t = new Date(l.timestamp).toLocaleTimeString();
+          d.innerHTML = `<span class="log-t">${t}</span> <span class="tag-${l.level}">[${l.level}]</span> ${l.message}`;
+          box.appendChild(d);
+          box.scrollTop = box.scrollHeight;
         } else if (msg.type === 'stats') {
-          updateStats(msg.data);
+          const s = msg.data;
+          document.getElementById('statPing').innerText = s.ping_ms > 0 ? `${s.ping_ms} ms` : '--';
+          document.getElementById('pingVal').innerText = s.ping_ms > 0 ? `${s.ping_ms} ms` : '--';
+          document.getElementById('statConns').innerText = s.active_conns;
+          document.getElementById('statUp').innerText = formatBytes(s.upstream_bytes);
+          document.getElementById('statDown').innerText = formatBytes(s.downstream_bytes);
+          document.getElementById('statUpRate').innerText = formatBytes(s.upstream_rate) + '/s';
+          document.getElementById('statDownRate').innerText = formatBytes(s.downstream_rate) + '/s';
+          if (s.status) {
+            document.getElementById('statusVal').innerText = s.status.toUpperCase();
+          }
         }
       };
-
       ws.onclose = () => setTimeout(connectWS, 2000);
-    }
-
-    function addLogLine(entry) {
-      const box = document.getElementById('logsBox');
-      const timeStr = new Date(entry.timestamp).toLocaleTimeString();
-      const div = document.createElement('div');
-      div.className = 'log-line';
-      div.innerHTML = `<span class="log-time">${timeStr}</span><span class="tag-${entry.level}">[${entry.level}]</span><span>${escapeHtml(entry.message)}</span>`;
-      box.appendChild(div);
-      box.scrollTop = box.scrollHeight;
-    }
-
-    function escapeHtml(text) {
-      const div = document.createElement('div');
-      div.innerText = text;
-      return div.innerHTML;
-    }
-
-    function formatBytes(bytes) {
-      if (bytes < 1024) return bytes + ' B';
-      const units = ['KB', 'MB', 'GB'];
-      let u = -1;
-      let b = bytes;
-      do { b /= 1024; ++u; } while (b >= 1024 && u < units.length - 1);
-      return b.toFixed(1) + ' ' + units[u];
-    }
-
-    function updateStats(snap) {
-      document.getElementById('metricPing').innerText = snap.ping_ms > 0 ? `${snap.ping_ms} ms` : '—';
-      document.getElementById('pingBadge').innerText = snap.ping_ms > 0 ? `⚡ ${snap.ping_ms} ms` : '⚡ P2P Direct';
-      document.getElementById('metricConns').innerText = snap.active_conns;
-      document.getElementById('metricUp').innerText = formatBytes(snap.upstream_bytes);
-      document.getElementById('metricDown').innerText = formatBytes(snap.downstream_bytes);
-      document.getElementById('metricUpRate').innerText = formatBytes(snap.upstream_rate) + '/s';
-      document.getElementById('metricDownRate').innerText = formatBytes(snap.downstream_rate) + '/s';
-      if (snap.status) {
-        document.getElementById('statusBadge').innerText = snap.status;
-      }
     }
 
     connectWS();
