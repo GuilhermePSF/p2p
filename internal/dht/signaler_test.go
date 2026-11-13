@@ -1,0 +1,103 @@
+package dht
+
+import (
+	"context"
+	"net"
+	"testing"
+	"time"
+
+	"github.com/anacrolix/dht/v2/krpc"
+	"playp2p/internal/logger"
+)
+
+func TestDHT_RoomKeysDeterminism(t *testing.T) {
+	k1, pub1 := DeriveRoomKeys("craft-89")
+	k2, pub2 := DeriveRoomKeys("CRAFT-89  ")
+
+	if pub1 != pub2 {
+		t.Fatalf("expected identical public keys for case-insensitive room code")
+	}
+	if string(k1) != string(k2) {
+		t.Fatalf("expected identical private keys for case-insensitive room code")
+	}
+}
+
+func TestDHT_LocalRoomHandshake(t *testing.T) {
+	log := logger.DefaultLogger
+
+	// Create two local UDP listeners
+	c1, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to listen c1: %v", err)
+	}
+	c2, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to listen c2: %v", err)
+	}
+
+	u1 := c1.LocalAddr().(*net.UDPAddr)
+	u2 := c2.LocalAddr().(*net.UDPAddr)
+
+	s1, err := NewCustomSignaler(Config{
+		Conn:   c1,
+		Logger: log,
+	})
+	if err != nil {
+		t.Fatalf("failed to init s1: %v", err)
+	}
+	defer s1.Close()
+
+	s2, err := NewCustomSignaler(Config{
+		Conn:   c2,
+		Logger: log,
+	})
+	if err != nil {
+		t.Fatalf("failed to init s2: %v", err)
+	}
+	defer s2.Close()
+
+	// Interconnect the two local DHT nodes
+	_ = s1.Server().AddNode(krpc.NodeInfo{
+		Addr: krpc.NodeAddr{IP: u2.IP, Port: u2.Port},
+		ID:   s2.Server().ID(),
+	})
+	_ = s2.Server().AddNode(krpc.NodeInfo{
+		Addr: krpc.NodeAddr{IP: u1.IP, Port: u1.Port},
+		ID:   s1.Server().ID(),
+	})
+
+	room := "MINECRAFT-99"
+	offerToken := "P2P-OFFER-SIMULATED-OFFER-12345678"
+	answerToken := "P2P-ANSWER-SIMULATED-ANSWER-87654321"
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// 1. Host (s1) publishes Offer
+	if err := s1.PublishOffer(ctx, room, offerToken); err != nil {
+		t.Fatalf("publish offer failed: %v", err)
+	}
+
+	// 2. Client (s2) gets Offer
+	retrievedOffer, err := s2.GetOffer(ctx, room)
+	if err != nil {
+		t.Fatalf("get offer failed: %v", err)
+	}
+	if retrievedOffer != offerToken {
+		t.Fatalf("expected offer %q, got %q", offerToken, retrievedOffer)
+	}
+
+	// 3. Client (s2) publishes Answer
+	if err := s2.PublishAnswer(ctx, room, answerToken); err != nil {
+		t.Fatalf("publish answer failed: %v", err)
+	}
+
+	// 4. Host (s1) waits for and receives Answer
+	retrievedAnswer, err := s1.WaitForAnswer(ctx, room)
+	if err != nil {
+		t.Fatalf("wait for answer failed: %v", err)
+	}
+	if retrievedAnswer != answerToken {
+		t.Fatalf("expected answer %q, got %q", answerToken, retrievedAnswer)
+	}
+}

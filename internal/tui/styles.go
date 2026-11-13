@@ -40,6 +40,12 @@ var (
 			Foreground(lipgloss.Color("#000000")).
 			Padding(0, 1)
 
+	BadgeOffer = lipgloss.NewStyle().
+			Bold(true).
+			Background(ColorAccent).
+			Foreground(lipgloss.Color("#000000")).
+			Padding(0, 1)
+
 	BadgeConnected = lipgloss.NewStyle().
 			Bold(true).
 			Background(ColorSuccess).

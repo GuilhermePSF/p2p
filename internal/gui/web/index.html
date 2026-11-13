@@ -215,37 +215,85 @@
       <!-- Host View -->
       <fieldset id="panelHost">
         <legend>[ HOST CONFIGURATION ]</legend>
-        <label>Local Game Port:</label>
-        <input type="number" id="hostPort" value="25565" min="1" max="65535">
-        <button class="btn btn-primary btn-block" onclick="initHost()">GENERATE INVITE TOKEN</button>
+        <div style="display: flex; gap: 4px; margin-bottom: 12px;">
+          <button id="btnHostDHT" class="nav-btn active" style="flex: 1;" onclick="setHostSubMode('dht')">ROOM CODE (DHT)</button>
+          <button id="btnHostManual" class="nav-btn" style="flex: 1;" onclick="setHostSubMode('manual')">MANUAL TOKEN</button>
+        </div>
 
-        <div id="hostStep2" style="display: none; margin-top: 10px;">
-          <label>Your Invite Token (Send to Player):</label>
-          <textarea id="hostOffer" readonly></textarea>
-          <button class="btn btn-block" onclick="copyText('hostOffer', 'Invite token copied')">COPY INVITE TOKEN</button>
+        <!-- DHT Room Host -->
+        <div id="hostDHTSection">
+          <label>Local Game Port:</label>
+          <input type="number" id="hostPortDHT" value="25565" min="1" max="65535">
+          <label>Custom Room Code (Optional):</label>
+          <input type="text" id="hostRoomInput" placeholder="Auto-generated if empty (e.g. CRAFT-89)" style="text-transform: uppercase;">
+          <button class="btn btn-primary btn-block" onclick="initDHTHost()">CREATE ROOM (BITTORRENT DHT)</button>
+          <div id="hostDHTActive" style="display: none; margin-top: 10px;">
+            <div style="padding: 8px; background: #060608; border: 1px solid #38bdf8; margin-bottom: 8px;">
+              <div style="color: #666; font-size: 10px;">ACTIVE ROOM CODE:</div>
+              <div id="displayRoomCode" style="font-size: 16px; font-weight: 700; color: #fff; margin: 4px 0;">--</div>
+              <button class="btn btn-block" onclick="copyText('displayRoomCodeText', 'Room code copied')">COPY ROOM CODE</button>
+              <input type="hidden" id="displayRoomCodeText">
+            </div>
+            <div style="font-size: 11px; color: #38bdf8;">
+              > Announced on BitTorrent DHT. Share code with friends!
+            </div>
+          </div>
+        </div>
 
-          <label style="margin-top: 6px;">Player Answer Token:</label>
-          <textarea id="hostAnswer" placeholder="Paste P2P-ANSWER-... here"></textarea>
-          <button class="btn btn-primary btn-block" onclick="submitAnswer()">CONNECT P2P TUNNEL</button>
+        <!-- Manual Token Host -->
+        <div id="hostManualSection" style="display: none;">
+          <label>Local Game Port:</label>
+          <input type="number" id="hostPort" value="25565" min="1" max="65535">
+          <button class="btn btn-primary btn-block" onclick="initHost()">GENERATE INVITE TOKEN</button>
+
+          <div id="hostStep2" style="display: none; margin-top: 10px;">
+            <label>Your Invite Token (Send to Player):</label>
+            <textarea id="hostOffer" readonly></textarea>
+            <button class="btn btn-block" onclick="copyText('hostOffer', 'Invite token copied')">COPY INVITE TOKEN</button>
+
+            <label style="margin-top: 6px;">Player Answer Token:</label>
+            <textarea id="hostAnswer" placeholder="Paste P2P-ANSWER-... here"></textarea>
+            <button class="btn btn-primary btn-block" onclick="submitAnswer()">CONNECT P2P TUNNEL</button>
+          </div>
         </div>
       </fieldset>
 
       <!-- Join View -->
       <fieldset id="panelJoin" style="display: none;">
         <legend>[ JOIN CONFIGURATION ]</legend>
-        <label>Local Loopback Port:</label>
-        <input type="number" id="joinPort" value="25565" min="1" max="65535">
+        <div style="display: flex; gap: 4px; margin-bottom: 12px;">
+          <button id="btnJoinDHT" class="nav-btn active" style="flex: 1;" onclick="setJoinSubMode('dht')">ROOM CODE (DHT)</button>
+          <button id="btnJoinManual" class="nav-btn" style="flex: 1;" onclick="setJoinSubMode('manual')">MANUAL TOKEN</button>
+        </div>
 
-        <label>Paste Host Invite Token:</label>
-        <textarea id="joinOffer" placeholder="Paste P2P-OFFER-... here"></textarea>
-        <button class="btn btn-primary btn-block" onclick="initJoin()">GENERATE ANSWER TOKEN</button>
+        <!-- DHT Room Join -->
+        <div id="joinDHTSection">
+          <label>Local Loopback Port:</label>
+          <input type="number" id="joinPortDHT" value="25565" min="1" max="65535">
+          <label>Room Code:</label>
+          <input type="text" id="joinRoomInput" placeholder="e.g. CRAFT-89" style="text-transform: uppercase;">
+          <button class="btn btn-primary btn-block" onclick="initDHTJoin()">JOIN ROOM (BITTORRENT DHT)</button>
+          <div id="joinDHTActive" style="display: none; margin-top: 10px; font-size: 11px; color: #4ade80;">
+            > Connected! Point game client to: <strong>localhost:<span id="displayJoinDHTPort">25565</span></strong>
+          </div>
+        </div>
 
-        <div id="joinStep2" style="display: none; margin-top: 10px;">
-          <label>Your Answer Token (Send to Host):</label>
-          <textarea id="joinAnswer" readonly></textarea>
-          <button class="btn btn-block" onclick="copyText('joinAnswer', 'Answer token copied')">COPY ANSWER TOKEN</button>
-          <div style="font-size: 11px; color: #4ade80; margin-top: 6px;">
-            > Point game client to: <strong>localhost:<span id="displayPort">25565</span></strong>
+        <!-- Manual Token Join -->
+        <div id="joinManualSection" style="display: none;">
+          <label>Local Loopback Port:</label>
+          <input type="number" id="joinPort" value="25565" min="1" max="65535">
+
+          <label>Paste Host Invite Token:</label>
+          <textarea id="joinOffer" placeholder="Paste P2P-OFFER-... here"></textarea>
+          <button class="btn btn-primary btn-block" onclick="initJoin()">GENERATE ANSWER TOKEN</button>
+
+          <div id="joinStep2" style="display: none; margin-top: 10px;">
+            <label>Your Answer Token (Send to Host):</label>
+            <textarea id="joinAnswer" readonly></textarea>
+            <button class="btn btn-block" onclick="copyText('joinAnswer', 'Answer token copied')">COPY ANSWER TOKEN</button>
+            <div style="font-size: 11px; color: #4ade80; margin-top: 6px;">
+              > Point game client to: <strong>localhost:<span id="displayPort">25565</span></strong>
+            </div>
           </div>
         </div>
       </fieldset>
@@ -292,6 +340,83 @@
       document.getElementById('navJoin').classList.toggle('active', mode === 'join');
       document.getElementById('panelHost').style.display = mode === 'host' ? 'block' : 'none';
       document.getElementById('panelJoin').style.display = mode === 'join' ? 'block' : 'none';
+    }
+
+    function setHostSubMode(sub) {
+      document.getElementById('btnHostDHT').classList.toggle('active', sub === 'dht');
+      document.getElementById('btnHostManual').classList.toggle('active', sub === 'manual');
+      document.getElementById('hostDHTSection').style.display = sub === 'dht' ? 'block' : 'none';
+      document.getElementById('hostManualSection').style.display = sub === 'manual' ? 'block' : 'none';
+    }
+
+    function setJoinSubMode(sub) {
+      document.getElementById('btnJoinDHT').classList.toggle('active', sub === 'dht');
+      document.getElementById('btnJoinManual').classList.toggle('active', sub === 'manual');
+      document.getElementById('joinDHTSection').style.display = sub === 'dht' ? 'block' : 'none';
+      document.getElementById('joinManualSection').style.display = sub === 'manual' ? 'block' : 'none';
+    }
+
+    async function initDHTHost() {
+      const port = parseInt(document.getElementById('hostPortDHT').value, 10);
+      const room = document.getElementById('hostRoomInput').value.trim();
+      const btn = event.target;
+      const origText = btn.innerText;
+      btn.disabled = true;
+      btn.innerText = 'ANNOUNCING ON BITTORRENT DHT...';
+
+      try {
+        const res = await fetch('/api/dht/host', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({port, room})
+        });
+        const data = await parseResponse(res);
+        if (res.ok && data.room) {
+          document.getElementById('displayRoomCode').innerText = data.room;
+          document.getElementById('displayRoomCodeText').value = data.room;
+          navigator.clipboard.writeText(data.room).catch(() => {});
+          document.getElementById('hostDHTActive').style.display = 'block';
+          showToast('Room ' + data.room + ' created & code copied!');
+        } else {
+          alert('DHT Error: ' + (data.error || 'Failed to create room on DHT'));
+        }
+      } catch (e) {
+        alert('Network request failed: ' + e);
+      } finally {
+        btn.disabled = false;
+        btn.innerText = origText;
+      }
+    }
+
+    async function initDHTJoin() {
+      const port = parseInt(document.getElementById('joinPortDHT').value, 10);
+      const room = document.getElementById('joinRoomInput').value.trim();
+      if (!room) return alert('Enter Room Code first');
+      const btn = event.target;
+      const origText = btn.innerText;
+      btn.disabled = true;
+      btn.innerText = 'LOCATING ROOM ON BITTORRENT DHT...';
+
+      try {
+        const res = await fetch('/api/dht/join', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({port, room})
+        });
+        const data = await parseResponse(res);
+        if (res.ok && data.success) {
+          document.getElementById('displayJoinDHTPort').innerText = port;
+          document.getElementById('joinDHTActive').style.display = 'block';
+          showToast('Connected to room ' + data.room + '!');
+        } else {
+          alert('DHT Error: ' + (data.error || 'Failed to locate room on DHT'));
+        }
+      } catch (e) {
+        alert('Network request failed: ' + e);
+      } finally {
+        btn.disabled = false;
+        btn.innerText = origText;
+      }
     }
 
     function showToast(msg) {

@@ -1,98 +1,98 @@
-# ⚡ PlayP2P
+# playp2p
 
-> **High-Performance P2P Game Tunnel Bridge** powered by **Pure Go** & **Pion WebRTC v4**.  
-> Direct peer-to-peer UDP hole punching for **Minecraft Java Edition, Terraria, Palworld**, and any TCP game server.  
-> **Zero third-party relays. Zero central servers. Zero VPN drivers. Zero admin privileges.**
-
----
-
-## 🚀 Key Features & Performance
-
-- **Direct P2P UDP Hole Punching**: Uses Google & Cloudflare STUN servers exclusively for public IP discovery. Packets travel along the physical shortest path between players.
-- **Maximum Gaming Performance**:
-  - **`TCP_NODELAY`**: Disables Nagle's algorithm on all sockets, eliminating 40–200ms latency buffering.
-  - **Zero-Allocation Buffer Pooling**: Utilizes `sync.Pool` for 32 KB chunk streaming, keeping GC pause times sub-millisecond ($< 0.05\text{ ms}$).
-  - **Dynamic Multi-Channel Multiplexing**: Opens isolated WebRTC DataChannels per game connection, supporting concurrent server list pings and player login streams simultaneously.
-  - **Live RTT / Ping Monitoring**: Real-time millisecond latency measurement via integrated heartbeat channels.
-- **3 Flexible Modes**:
-  1. **Default Mode (Desktop GUI)**: Automatically opens a sleek, dark cyberpunk app window on Windows, macOS, or Linux.
-  2. **`--tui`**: Beautiful terminal user interface using Charmbracelet Bubbletea.
-  3. **`--headless`**: Headless automation mode for dedicated Linux servers or headless nodes.
-- **Compact SDP Tokens**: Uses `zlib` compression + URL-safe Base64 to shrink multi-kilobyte WebRTC connection offers into short, shareable strings (`P2P-OFFER-...` and `P2P-ANSWER-...`).
-- **100% Cross-Platform**: Compiles directly to Windows `.exe`, Linux, and macOS binaries with zero CGO dependencies.
+> High-performance peer-to-peer game tunnel bridge in pure Go and Pion WebRTC v4.
+> Direct UDP hole punching for Minecraft, Terraria, and TCP game servers.
+> Zero relays. Zero central servers. Zero VPN drivers. Zero admin privileges.
 
 ---
 
-## 🛠️ Building & Cross-Compilation
+## Architecture & Features
+
+- **Decentralized BitTorrent DHT Signaling (BEP 44)**:
+  - Generate clean 6-character room codes (e.g. `CRAFT-89`).
+  - Zero copy-pasting of long tokens. Rendezvous happens entirely over the distributed BitTorrent Mainline DHT.
+  - Manual air-gapped Base64 tokens (`P2P-OFFER-...` and `P2P-ANSWER-...`) remain available as an offline fallback.
+- **Direct P2P UDP Hole Punching**:
+  - Uses public STUN servers solely for NAT candidate discovery.
+  - Zero game traffic flows through any proxy or relay. Data travels strictly along the direct peer-to-peer path.
+- **Optimized Network Pipeline**:
+  - `TCP_NODELAY` enabled on all endpoints to eliminate Nagle's algorithm latency buffering.
+  - Zero-allocation `sync.Pool` buffer pooling for 32 KB chunk streaming.
+  - Dynamic WebRTC DataChannel multiplexing (concurrent server pings and player connections).
+  - Real-time RTT / ping measurements over heartbeat channels.
+- **Multiple Interfaces**:
+  - **Desktop Web GUI**: Minimalist brutalist interface with JetBrains Mono monospace typography. Opens system default browser without extra dependencies.
+  - **Interactive TUI**: Charmbracelet Bubbletea terminal interface (`--tui`).
+  - **Headless CLI**: Command-line mode with automated DHT handshake or interactive stdin prompts (`--headless`).
+
+---
+
+## Building & Installation
 
 ```bash
-# Clone the project
-cd ~/dev/go/playp2p
-
 # Build for current OS (Linux)
 go build -o bin/playp2p ./cmd/playp2p
 
 # Cross-compile for Windows (.exe)
 GOOS=windows GOARCH=amd64 go build -o bin/playp2p.exe ./cmd/playp2p
 
-# Cross-compile for macOS (Apple Silicon M1/M2/M3)
+# Cross-compile for macOS (ARM64)
 GOOS=darwin GOARCH=arm64 go build -o bin/playp2p-mac ./cmd/playp2p
 ```
 
 ---
 
-## 🎮 How to Use
+## Usage
 
-### 1. Default Mode (Desktop GUI Window)
-Simply launch the binary without flags:
+### 1. Web GUI (Default)
 ```bash
-# Linux
 ./bin/playp2p
-
-# Windows
-playp2p.exe
 ```
-This automatically launches a dedicated desktop app window.
+Starts local server on `http://127.0.0.1:38241` and opens your default browser.
+Use `--no-browser` to start the server without launching a browser window.
 
-#### Host a Game:
-1. Start your Minecraft world or local server on port `25565`.
-2. In PlayP2P, click **"Generate Host Invite Code"**.
-3. Click **"Copy Invite Code"** (`P2P-OFFER-...`) and send it to your friend (via Discord, WhatsApp, etc.).
-4. When your friend sends back their **Answer Code** (`P2P-ANSWER-...`), paste it and click **"Connect P2P Tunnel"**.
-5. The tunnel connects directly P2P!
+#### Room Code Mode (BitTorrent DHT - Recommended):
+- **Host**: Enter your game port (default `25565`) and click **"Create Room"**. Share the 6-character room code (e.g. `MINE-42`) with your friend.
+- **Player**: Enter the host's room code and click **"Join Room"**. Open your game client and connect to `127.0.0.1:25565`.
 
-#### Join a Game:
-1. In PlayP2P, select **"Join Game (Player)"**.
-2. Paste the Host's Invite Code (`P2P-OFFER-...`) and click **"Generate Join Answer Code"**.
-3. Send the generated Answer Code back to your friend.
-4. Open your Minecraft client and connect to **`localhost:25565`**!
+#### Manual Token Mode (Air-Gapped):
+- Switch to **"Manual Token"** to manually exchange zlib-compressed Base64 tokens.
 
 ---
 
-### 2. Terminal UI Mode (Bubbletea)
+### 2. Terminal UI (TUI)
 ```bash
 ./bin/playp2p --tui
 ```
-Full interactive terminal interface with keyboard shortcuts (`1`, `2`, `c` to copy tokens, `b` to go back, `q` to quit).
+Interactive terminal interface:
+- `[1]` DHT Host (Automated room code over BitTorrent DHT)
+- `[2]` DHT Join (Connect with room code)
+- `[3]` Manual Host (Air-gapped invite token)
+- `[4]` Manual Join (Air-gapped invite token)
+- `[c]` or `[ctrl+y]` Copy room code / token
+- `[esc]` Blur input or return to menu
+- `[q]` Quit
 
 ---
 
-### 3. Headless CLI Mode (Automation / Servers)
-For dedicated headless servers without desktop environments:
-
+### 3. Headless CLI
 ```bash
-# Host
-./bin/playp2p --headless --host --game-port 25565
+# Host with automated BitTorrent DHT room:
+./bin/playp2p --headless --host --game-port 25565 --room CRAFT-89
 
-# Join
+# Join with room code:
+./bin/playp2p --headless --join --local-port 25565 --room CRAFT-89
+
+# Manual air-gapped tokens:
+./bin/playp2p --headless --host --game-port 25565
 ./bin/playp2p --headless --join --local-port 25565 --offer "P2P-OFFER-..."
 ```
 
 ---
 
-## 🧪 Testing
+## Verification & Tests
 
-Run automated tests with race detection:
+Run automated unit and integration tests with race detection:
 ```bash
-go test -v -race ./...
+go test -v -race -count=1 ./...
 ```

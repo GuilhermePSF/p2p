@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"playp2p/internal/dht"
 	"playp2p/internal/logger"
 	"playp2p/internal/p2p"
 )
@@ -54,6 +55,18 @@ type JoinAnswerReadyMsg struct {
 	Err   error
 }
 
+type DHTHostOfferReadyMsg struct {
+	Token string
+	Room  string
+	Err   error
+}
+
+type DHTJoinDoneMsg struct {
+	ClientPeer *p2p.ClientPeer
+	Room       string
+	Err        error
+}
+
 type LogMsg struct {
 	Entry logger.LogEntry
 }
@@ -71,7 +84,10 @@ type App struct {
 	hostPeer    *p2p.HostPeer
 	clientPeer  *p2p.ClientPeer
 	stats       *p2p.StatsTracker
+	dhtSignaler *dht.RoomSignaler
 	isHost      bool
+	useDHT      bool
+	roomCode    string
 
 	hostStep HostStep
 	joinStep JoinStep
@@ -80,6 +96,7 @@ type App struct {
 	portInput   textinput.Model
 	tokenInput  textinput.Model
 	answerInput textinput.Model
+	roomInput   textinput.Model
 
 	// Viewport
 	viewport      viewport.Model
@@ -116,12 +133,18 @@ func NewApp() *App {
 	ai.Width = 60
 	ai.Prompt = "> "
 
+	ri := textinput.New()
+	ri.Placeholder = "e.g. CRAFT-89 (auto if blank)"
+	ri.Width = 35
+	ri.Prompt = "> "
+
 	return &App{
 		currentView: ViewMenu,
 		log:         l,
 		portInput:   pi,
 		tokenInput:  ti,
 		answerInput: ai,
+		roomInput:   ri,
 		width:       80,
 		height:      24,
 		logs:        make([]string, 0),
@@ -149,13 +172,25 @@ func (a *App) tickStats() tea.Cmd {
 }
 
 func (a *App) isInputFocused() bool {
-	return a.portInput.Focused() || a.tokenInput.Focused() || a.answerInput.Focused()
+	return a.portInput.Focused() || a.tokenInput.Focused() || a.answerInput.Focused() || a.roomInput.Focused()
 }
 
 func (a *App) showToast(msg string, isErr bool) {
 	a.toast = msg
 	a.toastIsErr = isErr
 	a.toastExpires = time.Now().Add(3 * time.Second)
+}
+
+func (a *App) getDHTSignaler() (*dht.RoomSignaler, error) {
+	if a.dhtSignaler != nil {
+		return a.dhtSignaler, nil
+	}
+	signaler, err := dht.NewRoomSignaler(a.log)
+	if err != nil {
+		return nil, err
+	}
+	a.dhtSignaler = signaler
+	return signaler, nil
 }
 
 func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -191,6 +226,34 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.focusIdx = 0 // Focus on [ Copy Offer Token ] button
 		a.updateFocus()
 		a.showToast("Offer copied to clipboard! Send to player.", false)
+		return a, nil
+
+	case DHTHostOfferReadyMsg:
+		if msg.Err != nil {
+			a.hostStep = HostStepInputPort
+			a.showToast(fmt.Sprintf("DHT Host error: %v", msg.Err), true)
+			return a, nil
+		}
+		a.generatedToken = msg.Room
+		a.roomCode = msg.Room
+		_ = clipboard.WriteAll(msg.Room)
+		a.hostStep = HostStepOfferReady
+		a.focusIdx = 0
+		a.updateFocus()
+		a.showToast("Room "+msg.Room+" code copied to clipboard!", false)
+		return a, waitForDHTAnswerCmd(a.dhtSignaler, msg.Room, a.hostPeer)
+
+	case DHTJoinDoneMsg:
+		if msg.Err != nil {
+			a.joinStep = JoinStepInputToken
+			a.showToast(fmt.Sprintf("DHT Join error: %v", msg.Err), true)
+			return a, nil
+		}
+		a.clientPeer = msg.ClientPeer
+		a.stats = msg.ClientPeer.Stats()
+		a.joinStep = JoinStepConnected
+		a.currentView = ViewDashboard
+		a.showToast("Connected to room "+msg.Room+"!", false)
 		return a, nil
 
 	case HostAnswerConnectedMsg:
@@ -296,9 +359,13 @@ func (a *App) handleGlobalKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 		return tea.Quit, true
 
 	case "ctrl+y":
-		if a.generatedToken != "" {
-			_ = clipboard.WriteAll(a.generatedToken)
-			a.showToast("Token copied to clipboard!", false)
+		target := a.generatedToken
+		if a.useDHT && a.roomCode != "" {
+			target = a.roomCode
+		}
+		if target != "" {
+			_ = clipboard.WriteAll(target)
+			a.showToast("Copied to clipboard!", false)
 			return tea.Tick(2*time.Second, func(t time.Time) tea.Msg {
 				return ClearToastMsg{}
 			}), true
@@ -309,6 +376,7 @@ func (a *App) handleGlobalKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 			a.portInput.Blur()
 			a.tokenInput.Blur()
 			a.answerInput.Blur()
+			a.roomInput.Blur()
 			return nil, true
 		}
 		if a.currentView != ViewMenu {
@@ -324,9 +392,13 @@ func (a *App) handleGlobalKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 		}
 
 	case "c":
-		if !a.isInputFocused() && a.generatedToken != "" {
-			_ = clipboard.WriteAll(a.generatedToken)
-			a.showToast("Token copied to clipboard!", false)
+		target := a.generatedToken
+		if a.useDHT && a.roomCode != "" {
+			target = a.roomCode
+		}
+		if !a.isInputFocused() && target != "" {
+			_ = clipboard.WriteAll(target)
+			a.showToast("Copied to clipboard!", false)
 			return tea.Tick(2*time.Second, func(t time.Time) tea.Msg {
 				return ClearToastMsg{}
 			}), true
@@ -339,13 +411,16 @@ func (a *App) updateFocus() {
 	a.portInput.Blur()
 	a.tokenInput.Blur()
 	a.answerInput.Blur()
+	a.roomInput.Blur()
 
 	if a.currentView == ViewHost {
 		if a.hostStep == HostStepInputPort {
 			if a.focusIdx == 0 {
 				a.portInput.Focus()
+			} else if a.focusIdx == 1 && a.useDHT {
+				a.roomInput.Focus()
 			}
-		} else if a.hostStep == HostStepOfferReady {
+		} else if a.hostStep == HostStepOfferReady && !a.useDHT {
 			if a.focusIdx == 1 {
 				a.answerInput.Focus()
 			}
@@ -354,7 +429,11 @@ func (a *App) updateFocus() {
 		if a.focusIdx == 0 {
 			a.portInput.Focus()
 		} else if a.focusIdx == 1 {
-			a.tokenInput.Focus()
+			if a.useDHT {
+				a.roomInput.Focus()
+			} else {
+				a.tokenInput.Focus()
+			}
 		}
 	}
 }
@@ -368,8 +447,13 @@ func (a *App) cleanup() {
 		_ = a.clientPeer.Close()
 		a.clientPeer = nil
 	}
+	if a.dhtSignaler != nil {
+		_ = a.dhtSignaler.Close()
+		a.dhtSignaler = nil
+	}
 	a.stats = nil
 	a.generatedToken = ""
+	a.roomCode = ""
 	a.hostStep = HostStepInputPort
 	a.joinStep = JoinStepInputToken
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/atotto/clipboard"
 	tea "github.com/charmbracelet/bubbletea"
+	"playp2p/internal/dht"
 	"playp2p/internal/gui"
 	"playp2p/internal/logger"
 	"playp2p/internal/p2p"
@@ -32,6 +33,7 @@ func main() {
 	localPort := flag.Int("local-port", 25565, "Join: local loopback listener port")
 	offerToken := flag.String("offer", "", "Join: Host offer token (P2P-OFFER-...)")
 	answerToken := flag.String("answer", "", "Host: Player answer token (P2P-ANSWER-...)")
+	roomCode := flag.String("room", "", "Room code for automated BitTorrent DHT signaling (e.g. CRAFT-89)")
 
 	flag.Parse()
 
@@ -45,7 +47,7 @@ func main() {
 
 	// Mode 2: Headless CLI
 	if *headlessMode || *isHost || *isJoin {
-		runHeadless(*isHost, *isJoin, *gamePort, *localPort, *offerToken, *answerToken, log)
+		runHeadless(*isHost, *isJoin, *gamePort, *localPort, *offerToken, *answerToken, *roomCode, log)
 		return
 	}
 
@@ -96,7 +98,7 @@ func runTUI() {
 	}
 }
 
-func runHeadless(isHost, isJoin bool, gamePort, localPort int, offerToken, answerToken string, log *logger.Logger) {
+func runHeadless(isHost, isJoin bool, gamePort, localPort int, offerToken, answerToken, roomCode string, log *logger.Logger) {
 	log.Subscribe(func(entry logger.LogEntry) {
 		fmt.Printf("%s [%s] %s\n", entry.Timestamp.Format("15:04:05"), entry.Level, entry.Message)
 	})
@@ -115,6 +117,55 @@ func runHeadless(isHost, isJoin bool, gamePort, localPort int, offerToken, answe
 			os.Exit(1)
 		}
 
+		// Check if user specified or wants automated BitTorrent DHT room signaling
+		if roomCode == "" && answerToken == "" {
+			fmt.Println("\nChoose signaling mode:")
+			fmt.Println("  [1] Automatic Room Code (BitTorrent DHT - zero-copy)")
+			fmt.Println("  [2] Manual Token (Air-gapped copy/paste)")
+			sel, _ := promptToken(ctx, "Selection [1/2, default 1]: ", "")
+			if sel == "" || sel == "1" {
+				roomCode = dht.GenerateRandomRoomCode()
+			}
+		}
+
+		if roomCode != "" {
+			roomCode = strings.ToUpper(strings.TrimSpace(roomCode))
+			dhtSignaler, err := dht.NewRoomSignaler(log)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Failed to start BitTorrent DHT: %v\n", err)
+				os.Exit(1)
+			}
+			defer dhtSignaler.Close()
+
+			fmt.Println("\n================== BITTORRENT DHT ROOM ==================")
+			fmt.Printf("ROOM CODE: %s\n", roomCode)
+			fmt.Println("=========================================================")
+			if err := clipboard.WriteAll(roomCode); err == nil {
+				fmt.Println("(Room code copied to clipboard)")
+			}
+			fmt.Println("\nShare this room code with your friends.")
+			fmt.Println("Announcing room on BitTorrent DHT and waiting for player...")
+
+			if err := dhtSignaler.PublishOffer(ctx, roomCode, token); err != nil {
+				fmt.Fprintf(os.Stderr, "Failed to publish offer to DHT: %v\n", err)
+				os.Exit(1)
+			}
+
+			ans, err := dhtSignaler.WaitForAnswer(ctx, roomCode)
+			if err != nil {
+				fmt.Println("\nAborted.")
+				return
+			}
+			if err := hp.ConnectRemoteAnswer(ans); err != nil {
+				fmt.Fprintf(os.Stderr, "Failed to connect answer from DHT: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Println("[✔] Player joined! P2P tunnel established.")
+			printHeadlessLoop(ctx, hp.Stats())
+			return
+		}
+
+		// Manual Token Mode
 		fmt.Println("\n================== HOST INVITE CODE ==================")
 		fmt.Println(token)
 		fmt.Println("======================================================")
@@ -123,7 +174,6 @@ func runHeadless(isHost, isJoin bool, gamePort, localPort int, offerToken, answe
 		}
 		fmt.Println("\nShare this code with the player.")
 
-		// If answerToken was not provided via flag, interactively prompt on stdin!
 		if answerToken == "" {
 			for {
 				ans, err := promptToken(ctx, "\nPaste player's ANSWER code and press [Enter]: ", "P2P-ANSWER-")
@@ -149,7 +199,63 @@ func runHeadless(isHost, isJoin bool, gamePort, localPort int, offerToken, answe
 		printHeadlessLoop(ctx, hp.Stats())
 
 	} else if isJoin {
-		// If offerToken was not provided via flag, interactively prompt on stdin!
+		// Check if user specified or wants automated BitTorrent DHT room signaling
+		if roomCode == "" && offerToken == "" {
+			fmt.Println("\nChoose signaling mode:")
+			fmt.Println("  [1] Room Code (BitTorrent DHT - zero-copy)")
+			fmt.Println("  [2] Manual Token (Air-gapped copy/paste)")
+			sel, _ := promptToken(ctx, "Selection [1/2, default 1]: ", "")
+			if sel == "" || sel == "1" {
+				roomCode, _ = promptToken(ctx, "Enter Room Code (e.g. CRAFT-89): ", "")
+			}
+		}
+
+		if roomCode != "" {
+			roomCode = strings.ToUpper(strings.TrimSpace(roomCode))
+			dhtSignaler, err := dht.NewRoomSignaler(log)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Failed to start BitTorrent DHT: %v\n", err)
+				os.Exit(1)
+			}
+			defer dhtSignaler.Close()
+
+			fmt.Println("\n================== BITTORRENT DHT ROOM ==================")
+			fmt.Printf("SEARCHING ROOM: %s\n", roomCode)
+			fmt.Println("=========================================================")
+			fmt.Println("Locating host offer on BitTorrent DHT (allow 5-15s for DHT lookup)...")
+
+			offer, err := dhtSignaler.GetOffer(ctx, roomCode)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Failed to get offer from DHT: %v\n", err)
+				os.Exit(1)
+			}
+
+			fmt.Printf("\nOffer found! Initializing Join on localhost:%d...\n", localPort)
+			cp := p2p.NewClientPeer(p2p.ClientConfig{LocalPort: localPort, OfferToken: offer, Logger: log})
+			defer cp.Close()
+
+			token, err := cp.Init(ctx)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Failed to init join: %v\n", err)
+				os.Exit(1)
+			}
+
+			if err := dhtSignaler.PublishAnswer(ctx, roomCode, token); err != nil {
+				fmt.Fprintf(os.Stderr, "Failed to publish answer to DHT: %v\n", err)
+				os.Exit(1)
+			}
+
+			fmt.Println("\n================== JOINED ROOM ==================")
+			fmt.Printf("CONNECTED TO ROOM: %s\n", roomCode)
+			fmt.Println("=================================================")
+			fmt.Printf("Local loopback listener ready on 127.0.0.1:%d\n", localPort)
+			fmt.Printf("Point your game client to localhost:%d\n\n", localPort)
+
+			printHeadlessLoop(ctx, cp.Stats())
+			return
+		}
+
+		// Manual Token Mode
 		if offerToken == "" {
 			var err error
 			offerToken, err = promptToken(ctx, "Paste Host's INVITE code and press [Enter]: ", "P2P-OFFER-")
@@ -183,8 +289,8 @@ func runHeadless(isHost, isJoin bool, gamePort, localPort int, offerToken, answe
 	} else {
 		fmt.Fprintln(os.Stderr, "Specify either --host or --join with --headless")
 		fmt.Fprintln(os.Stderr, "Examples:")
-		fmt.Fprintln(os.Stderr, "  playp2p --host --game-port 25565")
-		fmt.Fprintln(os.Stderr, "  playp2p --join --local-port 25565")
+		fmt.Fprintln(os.Stderr, "  playp2p --host --room CRAFT-89 --game-port 25565")
+		fmt.Fprintln(os.Stderr, "  playp2p --join --room CRAFT-89 --local-port 25565")
 		os.Exit(1)
 	}
 }

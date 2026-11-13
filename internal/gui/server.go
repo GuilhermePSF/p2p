@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"playp2p/internal/dht"
 	"playp2p/internal/logger"
 	"playp2p/internal/p2p"
 )
@@ -18,14 +19,15 @@ var webFS embed.FS
 
 // Server hosts the local web-based Desktop GUI and WebRTC peer orchestrator.
 type Server struct {
-	httpServer *http.Server
-	listener   net.Listener
-	hub        *WSHub
-	hostPeer   *p2p.HostPeer
-	clientPeer *p2p.ClientPeer
-	log        *logger.Logger
-	mu         sync.RWMutex
-	actualURL  string
+	httpServer  *http.Server
+	listener    net.Listener
+	hub         *WSHub
+	hostPeer    *p2p.HostPeer
+	clientPeer  *p2p.ClientPeer
+	dhtSignaler *dht.RoomSignaler
+	log         *logger.Logger
+	mu          sync.RWMutex
+	actualURL   string
 }
 
 // NewServer initializes the GUI server.
@@ -56,6 +58,8 @@ func (s *Server) Start(port int) (string, error) {
 	mux.HandleFunc("/api/host/init", s.handleHostInit)
 	mux.HandleFunc("/api/host/answer", s.handleHostAnswer)
 	mux.HandleFunc("/api/join/init", s.handleJoinInit)
+	mux.HandleFunc("/api/dht/host", s.handleDHTHost)
+	mux.HandleFunc("/api/dht/join", s.handleDHTJoin)
 
 	s.httpServer = &http.Server{Handler: mux}
 
@@ -109,15 +113,27 @@ func (s *Server) cleanupClientLocked() {
 	}
 }
 
-func (s *Server) cleanupPeersLocked() {
-	s.cleanupHostLocked()
-	s.cleanupClientLocked()
+func (s *Server) getDHTSignalerLocked() (*dht.RoomSignaler, error) {
+	if s.dhtSignaler != nil {
+		return s.dhtSignaler, nil
+	}
+	signaler, err := dht.NewRoomSignaler(s.log)
+	if err != nil {
+		return nil, err
+	}
+	s.dhtSignaler = signaler
+	return signaler, nil
 }
 
 // Stop gracefully shuts down active peers and the HTTP server.
 func (s *Server) Stop() {
 	s.mu.Lock()
-	s.cleanupPeersLocked()
+	s.cleanupHostLocked()
+	s.cleanupClientLocked()
+	if s.dhtSignaler != nil {
+		_ = s.dhtSignaler.Close()
+		s.dhtSignaler = nil
+	}
 	s.mu.Unlock()
 
 	if s.httpServer != nil {

@@ -3,10 +3,13 @@ package gui
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gorilla/websocket"
+	"playp2p/internal/dht"
 	"playp2p/internal/p2p"
 )
 
@@ -148,4 +151,128 @@ func (s *Server) handleJoinInit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{"token": answerToken})
+}
+
+func (s *Server) handleDHTHost(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Port int    `json:"port"`
+		Room string `json:"room"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		req.Port = 25565
+	}
+	if req.Port <= 0 {
+		req.Port = 25565
+	}
+	room := strings.ToUpper(strings.TrimSpace(req.Room))
+	if room == "" {
+		room = dht.GenerateRandomRoomCode()
+	}
+
+	s.mu.Lock()
+	s.cleanupHostLocked()
+	hp := p2p.NewHostPeer(p2p.HostConfig{
+		GamePort: req.Port,
+		Logger:   s.log,
+	})
+	s.hostPeer = hp
+
+	signaler, err := s.getDHTSignalerLocked()
+	if err != nil {
+		s.mu.Unlock()
+		writeJSONError(w, fmt.Sprintf("Failed to initialize BitTorrent DHT: %v", err), http.StatusInternalServerError)
+		return
+	}
+	s.mu.Unlock()
+
+	token, err := hp.Init(context.Background())
+	if err != nil {
+		writeJSONError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	if err := signaler.PublishOffer(context.Background(), room, token); err != nil {
+		writeJSONError(w, fmt.Sprintf("Failed to publish offer to DHT: %v", err), http.StatusInternalServerError)
+		return
+	}
+
+	// Wait for player answer in background
+	go func(targetRoom string, peer *p2p.HostPeer) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		ans, err := signaler.WaitForAnswer(ctx, targetRoom)
+		if err != nil {
+			s.log.Warn("DHT wait for answer: %v", err)
+			return
+		}
+		if err := peer.ConnectRemoteAnswer(ans); err != nil {
+			s.log.Error("Failed to apply answer from DHT: %v", err)
+		}
+	}(room, hp)
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"room":    room,
+		"token":   token,
+		"success": true,
+	})
+}
+
+func (s *Server) handleDHTJoin(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Port int    `json:"port"`
+		Room string `json:"room"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Room) == "" {
+		writeJSONError(w, "Room code parameter is required", http.StatusBadRequest)
+		return
+	}
+	if req.Port <= 0 {
+		req.Port = 25565
+	}
+	room := strings.ToUpper(strings.TrimSpace(req.Room))
+
+	s.mu.Lock()
+	s.cleanupClientLocked()
+	signaler, err := s.getDHTSignalerLocked()
+	if err != nil {
+		s.mu.Unlock()
+		writeJSONError(w, fmt.Sprintf("Failed to initialize BitTorrent DHT: %v", err), http.StatusInternalServerError)
+		return
+	}
+	s.mu.Unlock()
+
+	// Locate offer on DHT (up to 30 seconds)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	offerToken, err := signaler.GetOffer(ctx, room)
+	if err != nil {
+		writeJSONError(w, fmt.Sprintf("Room [%s] not found on BitTorrent DHT: %v", room, err), http.StatusNotFound)
+		return
+	}
+
+	s.mu.Lock()
+	cp := p2p.NewClientPeer(p2p.ClientConfig{
+		LocalPort:  req.Port,
+		OfferToken: offerToken,
+		Logger:     s.log,
+	})
+	s.clientPeer = cp
+	s.mu.Unlock()
+
+	ansToken, err := cp.Init(context.Background())
+	if err != nil {
+		writeJSONError(w, fmt.Sprintf("Failed to init client: %v", err), http.StatusBadRequest)
+		return
+	}
+
+	if err := signaler.PublishAnswer(context.Background(), room, ansToken); err != nil {
+		s.log.Warn("Failed to announce answer to DHT: %v", err)
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"room":    room,
+		"port":    req.Port,
+		"success": true,
+	})
 }

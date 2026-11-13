@@ -5,6 +5,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"playp2p/internal/p2p"
 )
 
 func TestTUI_MenuNavigation(t *testing.T) {
@@ -13,37 +14,53 @@ func TestTUI_MenuNavigation(t *testing.T) {
 		t.Fatalf("expected initial view to be ViewMenu, got %v", app.currentView)
 	}
 
-	// Press 1 to enter Host view
+	// [1] DHT Host
 	model, _ := app.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'1'}})
 	a := model.(*App)
-	if a.currentView != ViewHost {
-		t.Fatalf("expected view ViewHost, got %v", a.currentView)
-	}
-	if !a.isHost {
-		t.Fatalf("expected isHost to be true")
+	if a.currentView != ViewHost || !a.isHost || !a.useDHT {
+		t.Fatalf("expected ViewHost with isHost=true, useDHT=true; got view=%v, isHost=%v, useDHT=%v", a.currentView, a.isHost, a.useDHT)
 	}
 
-	// Press Esc to return to Menu (when portInput was focused, first Esc blurs, second Esc returns to Menu)
+	// Press Esc twice to return to Menu
 	model, _ = a.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	a = model.(*App)
-	if a.isInputFocused() {
-		t.Fatalf("expected portInput to be blurred after first Esc")
-	}
-
 	model, _ = a.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	a = model.(*App)
 	if a.currentView != ViewMenu {
-		t.Fatalf("expected view ViewMenu after second Esc, got %v", a.currentView)
+		t.Fatalf("expected view ViewMenu after Esc, got %v", a.currentView)
 	}
 
-	// Press 2 to enter Join view
+	// [2] DHT Join
 	model, _ = a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
 	a = model.(*App)
-	if a.currentView != ViewJoin {
-		t.Fatalf("expected view ViewJoin, got %v", a.currentView)
+	if a.currentView != ViewJoin || a.isHost || !a.useDHT {
+		t.Fatalf("expected ViewJoin with isHost=false, useDHT=true; got view=%v, isHost=%v, useDHT=%v", a.currentView, a.isHost, a.useDHT)
 	}
-	if a.isHost {
-		t.Fatalf("expected isHost to be false")
+
+	// Return to Menu
+	model, _ = a.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	a = model.(*App)
+	model, _ = a.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	a = model.(*App)
+
+	// [3] Manual Host
+	model, _ = a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'3'}})
+	a = model.(*App)
+	if a.currentView != ViewHost || !a.isHost || a.useDHT {
+		t.Fatalf("expected ViewHost with isHost=true, useDHT=false; got view=%v, isHost=%v, useDHT=%v", a.currentView, a.isHost, a.useDHT)
+	}
+
+	// Return to Menu
+	model, _ = a.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	a = model.(*App)
+	model, _ = a.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	a = model.(*App)
+
+	// [4] Manual Join
+	model, _ = a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'4'}})
+	a = model.(*App)
+	if a.currentView != ViewJoin || a.isHost || a.useDHT {
+		t.Fatalf("expected ViewJoin with isHost=false, useDHT=false; got view=%v, isHost=%v, useDHT=%v", a.currentView, a.isHost, a.useDHT)
 	}
 }
 
@@ -51,6 +68,7 @@ func TestTUI_HostOfferCopyInteraction(t *testing.T) {
 	app := NewApp()
 	app.currentView = ViewHost
 	app.isHost = true
+	app.useDHT = false
 	app.hostStep = HostStepGathering
 
 	testToken := "P2P-OFFER-XYZ123"
@@ -78,7 +96,7 @@ func TestTUI_HostOfferCopyInteraction(t *testing.T) {
 		t.Fatalf("expected answerInput to remain empty, got %q", a.answerInput.Value())
 	}
 
-	// Pressing Enter or Space on Copy button should copy and advance focus to answerInput
+	// Pressing Enter on Copy button should copy and advance focus to answerInput
 	model, _ = a.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	a = model.(*App)
 	if a.focusIdx != 1 {
@@ -106,9 +124,57 @@ func TestTUI_HostOfferCopyInteraction(t *testing.T) {
 	}
 }
 
+func TestTUI_DHTHostOfferReadyMsg(t *testing.T) {
+	app := NewApp()
+	app.currentView = ViewHost
+	app.isHost = true
+	app.useDHT = true
+	app.hostStep = HostStepGathering
+
+	room := "MINE-42"
+	model, _ := app.Update(DHTHostOfferReadyMsg{Token: "P2P-OFFER-ABC", Room: room, Err: nil})
+	a := model.(*App)
+
+	if a.hostStep != HostStepOfferReady {
+		t.Fatalf("expected HostStepOfferReady, got %v", a.hostStep)
+	}
+	if a.roomCode != room {
+		t.Fatalf("expected roomCode %q, got %q", room, a.roomCode)
+	}
+	if a.focusIdx != 0 {
+		t.Fatalf("expected focusIdx 0, got %d", a.focusIdx)
+	}
+}
+
+func TestTUI_DHTJoinDoneMsg(t *testing.T) {
+	app := NewApp()
+	app.currentView = ViewJoin
+	app.isHost = false
+	app.useDHT = true
+	app.joinStep = JoinStepGathering
+
+	cp := p2p.NewClientPeer(p2p.ClientConfig{
+		LocalPort:  25565,
+		OfferToken: "P2P-OFFER-DUMMY",
+		Logger:     app.log,
+	})
+
+	model, _ := app.Update(DHTJoinDoneMsg{ClientPeer: cp, Room: "MINE-42", Err: nil})
+	a := model.(*App)
+
+	if a.currentView != ViewDashboard {
+		t.Fatalf("expected ViewDashboard, got %v", a.currentView)
+	}
+	if a.clientPeer != cp {
+		t.Fatalf("expected clientPeer to be set")
+	}
+	_ = cp.Close()
+}
+
 func TestTUI_EscBlurInput(t *testing.T) {
 	app := NewApp()
 	app.currentView = ViewJoin
+	app.useDHT = false
 	app.focusIdx = 1
 	app.updateFocus()
 
@@ -162,26 +228,45 @@ func TestTUI_RenderSmoke(t *testing.T) {
 		t.Fatalf("empty menu view")
 	}
 
-	// Host render
+	// DHT Host render: input step
 	app.currentView = ViewHost
+	app.useDHT = true
+	app.hostStep = HostStepInputPort
 	v = app.View()
 	if len(v) == 0 {
-		t.Fatalf("empty host view")
+		t.Fatalf("empty dht host input view")
 	}
 
-	// Host offer ready render
+	// DHT Host render: offer ready step
 	app.hostStep = HostStepOfferReady
+	app.roomCode = "MINE-42"
+	v = app.View()
+	if len(v) == 0 {
+		t.Fatalf("empty dht host offer ready view")
+	}
+
+	// Manual Host render: offer ready step
+	app.useDHT = false
 	app.generatedToken = "P2P-OFFER-DEMO"
 	v = app.View()
 	if len(v) == 0 {
-		t.Fatalf("empty host offer ready view")
+		t.Fatalf("empty manual host offer ready view")
 	}
 
-	// Join render
+	// DHT Join render
 	app.currentView = ViewJoin
+	app.useDHT = true
+	app.joinStep = JoinStepInputToken
 	v = app.View()
 	if len(v) == 0 {
-		t.Fatalf("empty join view")
+		t.Fatalf("empty dht join view")
+	}
+
+	// Manual Join render
+	app.useDHT = false
+	v = app.View()
+	if len(v) == 0 {
+		t.Fatalf("empty manual join view")
 	}
 
 	// Dashboard render
