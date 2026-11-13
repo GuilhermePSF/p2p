@@ -309,44 +309,70 @@
       }
     }
 
+    async function parseResponse(res) {
+      const text = await res.text();
+      try {
+        return JSON.parse(text);
+      } catch (e) {
+        return { error: text || res.statusText || 'Unknown server response' };
+      }
+    }
+
     async function initHost() {
       const port = parseInt(document.getElementById('hostPort').value, 10);
+      const btn = event.target;
+      const origText = btn.innerText;
+      btn.disabled = true;
+      btn.innerText = 'GATHERING ICE & GENERATING...';
+
       try {
         const res = await fetch('/api/host/init', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({port})
         });
-        const data = await res.json();
-        if (data.token) {
+        const data = await parseResponse(res);
+        if (res.ok && data.token) {
           document.getElementById('hostOffer').value = data.token;
+          navigator.clipboard.writeText(data.token).catch(() => {});
           document.getElementById('hostStep2').style.display = 'block';
-          showToast('Offer token generated');
+          showToast('Offer token generated & copied to clipboard');
         } else {
-          alert('Error: ' + data.error);
+          alert('Host Error: ' + (data.error || 'Failed to initialize host'));
         }
       } catch (e) {
-        alert('Request failed: ' + e);
+        alert('Network request failed: ' + e);
+      } finally {
+        btn.disabled = false;
+        btn.innerText = origText;
       }
     }
 
     async function submitAnswer() {
       const token = document.getElementById('hostAnswer').value.trim();
-      if (!token) return alert('Paste answer token first');
+      if (!token) return alert('Paste player answer token first');
+      const btn = event.target;
+      const origText = btn.innerText;
+      btn.disabled = true;
+      btn.innerText = 'CONNECTING P2P TUNNEL...';
+
       try {
         const res = await fetch('/api/host/answer', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({token})
         });
-        const data = await res.json();
-        if (data.success) {
-          showToast('Answer applied. Connecting P2P tunnel...');
+        const data = await parseResponse(res);
+        if (res.ok && data.success) {
+          showToast('Answer applied! Connecting P2P tunnel...');
         } else {
-          alert('Error: ' + data.error);
+          alert('Connection Error: ' + (data.error || 'Failed to connect answer'));
         }
       } catch (e) {
-        alert('Request failed: ' + e);
+        alert('Network request failed: ' + e);
+      } finally {
+        btn.disabled = false;
+        btn.innerText = origText;
       }
     }
 
@@ -354,6 +380,10 @@
       const port = parseInt(document.getElementById('joinPort').value, 10);
       const token = document.getElementById('joinOffer').value.trim();
       if (!token) return alert('Paste Host invite token first');
+      const btn = event.target;
+      const origText = btn.innerText;
+      btn.disabled = true;
+      btn.innerText = 'GATHERING ICE & CONNECTING...';
 
       try {
         const res = await fetch('/api/join/init', {
@@ -361,17 +391,21 @@
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({port, token})
         });
-        const data = await res.json();
-        if (data.token) {
+        const data = await parseResponse(res);
+        if (res.ok && data.token) {
           document.getElementById('joinAnswer').value = data.token;
+          navigator.clipboard.writeText(data.token).catch(() => {});
           document.getElementById('displayPort').innerText = port;
           document.getElementById('joinStep2').style.display = 'block';
-          showToast('Answer token generated');
+          showToast('Answer token generated & copied to clipboard');
         } else {
-          alert('Error: ' + data.error);
+          alert('Join Error: ' + (data.error || 'Failed to initialize join'));
         }
       } catch (e) {
-        alert('Error: ' + e);
+        alert('Network request failed: ' + e);
+      } finally {
+        btn.disabled = false;
+        btn.innerText = origText;
       }
     }
 

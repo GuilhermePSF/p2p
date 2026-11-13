@@ -95,15 +95,23 @@ func (s *Server) startTelemetryTicker() {
 	}
 }
 
-func (s *Server) cleanupPeersLocked() {
+func (s *Server) cleanupHostLocked() {
 	if s.hostPeer != nil {
 		_ = s.hostPeer.Close()
 		s.hostPeer = nil
 	}
+}
+
+func (s *Server) cleanupClientLocked() {
 	if s.clientPeer != nil {
 		_ = s.clientPeer.Close()
 		s.clientPeer = nil
 	}
+}
+
+func (s *Server) cleanupPeersLocked() {
+	s.cleanupHostLocked()
+	s.cleanupClientLocked()
 }
 
 // Stop gracefully shuts down active peers and the HTTP server.

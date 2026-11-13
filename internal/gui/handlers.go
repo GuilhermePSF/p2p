@@ -4,15 +4,26 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"github.com/gorilla/websocket"
 	"playp2p/internal/p2p"
 )
 
+func writeJSON(w http.ResponseWriter, statusCode int, data any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(statusCode)
+	_ = json.NewEncoder(w).Encode(data)
+}
+
+func writeJSONError(w http.ResponseWriter, message string, statusCode int) {
+	writeJSON(w, statusCode, map[string]any{"error": message})
+}
+
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	content, err := webFS.ReadFile("web/index.html")
 	if err != nil {
-		http.Error(w, "GUI asset not found", http.StatusNotFound)
+		writeJSONError(w, "GUI asset not found", http.StatusNotFound)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -41,15 +52,16 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	var snap p2p.StatsSnapshot
-	if s.hostPeer != nil {
+	if s.clientPeer != nil && s.clientPeer.Stats().Snapshot().Status == "connected" {
+		snap = s.clientPeer.Stats().Snapshot()
+	} else if s.hostPeer != nil {
 		snap = s.hostPeer.Stats().Snapshot()
 	} else if s.clientPeer != nil {
 		snap = s.clientPeer.Stats().Snapshot()
 	}
 	s.mu.RUnlock()
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(snap)
+	writeJSON(w, http.StatusOK, snap)
 }
 
 func (s *Server) handleHostInit(w http.ResponseWriter, r *http.Request) {
@@ -61,7 +73,7 @@ func (s *Server) handleHostInit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.mu.Lock()
-	s.cleanupPeersLocked()
+	s.cleanupHostLocked()
 
 	hp := p2p.NewHostPeer(p2p.HostConfig{
 		GamePort: req.Port,
@@ -72,21 +84,19 @@ func (s *Server) handleHostInit(w http.ResponseWriter, r *http.Request) {
 
 	token, err := hp.Init(context.Background())
 	if err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+		writeJSONError(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"token": token})
+	writeJSON(w, http.StatusOK, map[string]any{"token": token})
 }
 
 func (s *Server) handleHostAnswer(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Token string `json:"token"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Token == "" {
-		http.Error(w, "missing token parameter", http.StatusBadRequest)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Token) == "" {
+		writeJSONError(w, "Answer token parameter is required", http.StatusBadRequest)
 		return
 	}
 
@@ -95,18 +105,16 @@ func (s *Server) handleHostAnswer(w http.ResponseWriter, r *http.Request) {
 	s.mu.RUnlock()
 
 	if hp == nil {
-		http.Error(w, "host peer not initialized", http.StatusBadRequest)
+		writeJSONError(w, "Host session is not active. Please click 'GENERATE INVITE TOKEN' first.", http.StatusBadRequest)
 		return
 	}
 
 	if err := hp.ConnectRemoteAnswer(req.Token); err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+		writeJSONError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"success": true})
+	writeJSON(w, http.StatusOK, map[string]any{"success": true})
 }
 
 func (s *Server) handleJoinInit(w http.ResponseWriter, r *http.Request) {
@@ -114,8 +122,8 @@ func (s *Server) handleJoinInit(w http.ResponseWriter, r *http.Request) {
 		Port  int    `json:"port"`
 		Token string `json:"token"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Token == "" {
-		http.Error(w, "missing token or port parameter", http.StatusBadRequest)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Token) == "" {
+		writeJSONError(w, "Host invite token is required", http.StatusBadRequest)
 		return
 	}
 	if req.Port <= 0 {
@@ -123,7 +131,7 @@ func (s *Server) handleJoinInit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.mu.Lock()
-	s.cleanupPeersLocked()
+	s.cleanupClientLocked()
 
 	cp := p2p.NewClientPeer(p2p.ClientConfig{
 		LocalPort:  req.Port,
@@ -135,11 +143,9 @@ func (s *Server) handleJoinInit(w http.ResponseWriter, r *http.Request) {
 
 	answerToken, err := cp.Init(context.Background())
 	if err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+		writeJSONError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"token": answerToken})
+	writeJSON(w, http.StatusOK, map[string]any{"token": answerToken})
 }
