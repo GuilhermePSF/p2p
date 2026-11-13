@@ -1,14 +1,17 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"flag"
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/atotto/clipboard"
 	tea "github.com/charmbracelet/bubbletea"
 	"playp2p/internal/gui"
 	"playp2p/internal/logger"
@@ -102,7 +105,7 @@ func runHeadless(isHost, isJoin bool, gamePort, localPort int, offerToken, answe
 	defer cancel()
 
 	if isHost {
-		fmt.Printf("Initializing Headless Host for local game on port %d...\n", gamePort)
+		fmt.Printf("Initializing Host for local game on port %d...\n", gamePort)
 		hp := p2p.NewHostPeer(p2p.HostConfig{GamePort: gamePort, Logger: log})
 		defer hp.Close()
 
@@ -112,27 +115,51 @@ func runHeadless(isHost, isJoin bool, gamePort, localPort int, offerToken, answe
 			os.Exit(1)
 		}
 
-		fmt.Println("\n================ HOST INVITE CODE ================")
+		fmt.Println("\n================== HOST INVITE CODE ==================")
 		fmt.Println(token)
-		fmt.Println("==================================================")
-		fmt.Println("Share this code with your friend. When they send you the ANSWER code, pass it with --answer.")
+		fmt.Println("======================================================")
+		if err := clipboard.WriteAll(token); err == nil {
+			fmt.Println("(Invite code copied to clipboard)")
+		}
+		fmt.Println("\nShare this code with the player.")
 
-		if answerToken != "" {
+		// If answerToken was not provided via flag, interactively prompt on stdin!
+		if answerToken == "" {
+			for {
+				ans, err := promptToken(ctx, "\nPaste player's ANSWER code and press [Enter]: ", "P2P-ANSWER-")
+				if err != nil {
+					fmt.Println("\nAborted.")
+					return
+				}
+				if err := hp.ConnectRemoteAnswer(ans); err != nil {
+					fmt.Fprintf(os.Stderr, "Error applying answer: %v\nPlease try again.\n", err)
+					continue
+				}
+				fmt.Println("[✔] Remote answer applied! Establishing P2P tunnel...")
+				break
+			}
+		} else {
 			if err := hp.ConnectRemoteAnswer(answerToken); err != nil {
-				fmt.Fprintf(os.Stderr, "Failed to connect answer: %v\n", err)
+				fmt.Fprintf(os.Stderr, "Failed to connect answer from flag: %v\n", err)
 				os.Exit(1)
 			}
+			fmt.Println("[✔] Remote answer applied from flag! Establishing P2P tunnel...")
 		}
 
 		printHeadlessLoop(ctx, hp.Stats())
 
 	} else if isJoin {
+		// If offerToken was not provided via flag, interactively prompt on stdin!
 		if offerToken == "" {
-			fmt.Fprintln(os.Stderr, "Error: --offer <token> is required in join mode")
-			os.Exit(1)
+			var err error
+			offerToken, err = promptToken(ctx, "Paste Host's INVITE code and press [Enter]: ", "P2P-OFFER-")
+			if err != nil {
+				fmt.Println("\nAborted.")
+				return
+			}
 		}
 
-		fmt.Printf("Initializing Headless Join on localhost:%d...\n", localPort)
+		fmt.Printf("\nInitializing Join on localhost:%d...\n", localPort)
 		cp := p2p.NewClientPeer(p2p.ClientConfig{LocalPort: localPort, OfferToken: offerToken, Logger: log})
 		defer cp.Close()
 
@@ -142,16 +169,63 @@ func runHeadless(isHost, isJoin bool, gamePort, localPort int, offerToken, answe
 			os.Exit(1)
 		}
 
-		fmt.Println("\n================ JOIN ANSWER CODE ================")
+		fmt.Println("\n================== JOIN ANSWER CODE ==================")
 		fmt.Println(token)
-		fmt.Println("==================================================")
-		fmt.Println("Send this ANSWER code back to the Host.")
-		fmt.Printf("Connect your game client to localhost:%d\n\n", localPort)
+		fmt.Println("======================================================")
+		if err := clipboard.WriteAll(token); err == nil {
+			fmt.Println("(Answer code copied to clipboard)")
+		}
+		fmt.Println("\nSend this ANSWER code back to the Host.")
+		fmt.Printf("Local loopback listener ready on 127.0.0.1:%d\n", localPort)
+		fmt.Printf("Point your game client to localhost:%d\n\n", localPort)
 
 		printHeadlessLoop(ctx, cp.Stats())
 	} else {
 		fmt.Fprintln(os.Stderr, "Specify either --host or --join with --headless")
+		fmt.Fprintln(os.Stderr, "Examples:")
+		fmt.Fprintln(os.Stderr, "  playp2p --host --game-port 25565")
+		fmt.Fprintln(os.Stderr, "  playp2p --join --local-port 25565")
 		os.Exit(1)
+	}
+}
+
+func promptToken(ctx context.Context, promptText, prefix string) (string, error) {
+	fmt.Print(promptText)
+
+	type inputResult struct {
+		text string
+		err  error
+	}
+
+	resultChan := make(chan inputResult, 1)
+
+	go func() {
+		reader := bufio.NewReader(os.Stdin)
+		for {
+			line, err := reader.ReadString('\n')
+			if err != nil {
+				resultChan <- inputResult{err: err}
+				return
+			}
+			line = strings.TrimSpace(line)
+			if line != "" {
+				resultChan <- inputResult{text: line}
+				return
+			}
+		}
+	}()
+
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case res := <-resultChan:
+		if res.err != nil {
+			return "", res.err
+		}
+		if prefix != "" && !strings.HasPrefix(res.text, prefix) {
+			fmt.Printf("Note: Code does not start with %q. Attempting connection anyway...\n", prefix)
+		}
+		return res.text, nil
 	}
 }
 
