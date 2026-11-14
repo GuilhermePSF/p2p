@@ -138,3 +138,63 @@ func TestDHT_PackUnpack(t *testing.T) {
 	}
 }
 
+func TestDHT_SameMachineTwoNodesRendezvous(t *testing.T) {
+	log := logger.DefaultLogger
+	c1, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("c1: %v", err)
+	}
+	c2, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("c2: %v", err)
+	}
+
+	s1, err := NewCustomSignaler(Config{Conn: c1, Logger: log})
+	if err != nil {
+		t.Fatalf("s1: %v", err)
+	}
+	defer s1.Close()
+
+	s2, err := NewCustomSignaler(Config{Conn: c2, Logger: log})
+	if err != nil {
+		t.Fatalf("s2: %v", err)
+	}
+	defer s2.Close()
+
+	room := "SAMEMACHINE-9999"
+	offerToken := "P2P-OFFER-SAME-PC-12345"
+	answerToken := "P2P-ANSWER-SAME-PC-54321"
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Host publishes offer
+	if err := s1.PublishOffer(ctx, room, offerToken); err != nil {
+		t.Fatalf("publish offer: %v", err)
+	}
+
+	// Joiner (separate process/node on same PC) gets offer
+	retrievedOffer, err := s2.GetOffer(ctx, room)
+	if err != nil {
+		t.Fatalf("get offer: %v", err)
+	}
+	if retrievedOffer != offerToken {
+		t.Fatalf("expected offer %s, got %s", offerToken, retrievedOffer)
+	}
+
+	// Joiner publishes answer
+	if err := s2.PublishAnswer(ctx, room, answerToken); err != nil {
+		t.Fatalf("publish answer: %v", err)
+	}
+
+	// Host waits for answer
+	retrievedAnswer, err := s1.WaitForAnswer(ctx, room)
+	if err != nil {
+		t.Fatalf("wait for answer: %v", err)
+	}
+	if retrievedAnswer != answerToken {
+		t.Fatalf("expected answer %s, got %s", answerToken, retrievedAnswer)
+	}
+}
+
+

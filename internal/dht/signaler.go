@@ -12,6 +12,8 @@ import (
 	"io"
 	mathrand "math/rand"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -31,13 +33,18 @@ var (
 	ErrOfferNotFound = errors.New("offer not found on dht")
 )
 
-// RoomSignaler facilitates peer-to-peer WebRTC signaling over the BitTorrent Mainline DHT using BEP 44.
+// RoomSignaler facilitates peer-to-peer WebRTC signaling over the BitTorrent Mainline DHT using BEP 44,
+// with fast local in-memory and local machine rendezvous for seamless same-PC and same-instance testing.
 type RoomSignaler struct {
-	server *dht.Server
-	conn   net.PacketConn
-	log    *logger.Logger
-	mu     sync.RWMutex
-	closed bool
+	server       *dht.Server
+	conn         net.PacketConn
+	log          *logger.Logger
+	mu           sync.RWMutex
+	closed       bool
+	localOffers  map[string]string
+	localAnswers map[string]string
+	answerChans  map[string]chan string
+	stopLoops    map[string]chan struct{}
 }
 
 // Config specifies initialization options for the DHT RoomSignaler.
@@ -72,9 +79,13 @@ func NewRoomSignaler(l *logger.Logger) (*RoomSignaler, error) {
 	}
 
 	s := &RoomSignaler{
-		server: server,
-		conn:   conn,
-		log:    l,
+		server:       server,
+		conn:         conn,
+		log:          l,
+		localOffers:  make(map[string]string),
+		localAnswers: make(map[string]string),
+		answerChans:  make(map[string]chan string),
+		stopLoops:    make(map[string]chan struct{}),
 	}
 
 	// Bootstrap in background asynchronously without blocking
@@ -122,10 +133,50 @@ func NewCustomSignaler(cfg Config) (*RoomSignaler, error) {
 	}
 
 	return &RoomSignaler{
-		server: server,
-		conn:   conn,
-		log:    l,
+		server:       server,
+		conn:         conn,
+		log:          l,
+		localOffers:  make(map[string]string),
+		localAnswers: make(map[string]string),
+		answerChans:  make(map[string]chan string),
+		stopLoops:    make(map[string]chan struct{}),
 	}, nil
+}
+
+// Local filesystem rendezvous helpers for instant same-PC discovery without relying on internet DHT routing
+func rendezvousDir() string {
+	return filepath.Join(os.TempDir(), "playp2p_rendezvous")
+}
+
+func writeLocalRendezvous(roomCode, itemType, token string) {
+	dir := rendezvousDir()
+	_ = os.MkdirAll(dir, 0700)
+	clean := strings.ToUpper(strings.TrimSpace(roomCode))
+	filename := filepath.Join(dir, fmt.Sprintf("%s.%s", clean, itemType))
+	_ = os.WriteFile(filename, []byte(token), 0600)
+}
+
+func readLocalRendezvous(roomCode, itemType string) string {
+	dir := rendezvousDir()
+	clean := strings.ToUpper(strings.TrimSpace(roomCode))
+	filename := filepath.Join(dir, fmt.Sprintf("%s.%s", clean, itemType))
+	data, err := os.ReadFile(filename)
+	if err != nil {
+		return ""
+	}
+	info, err := os.Stat(filename)
+	if err == nil && time.Since(info.ModTime()) > 2*time.Hour {
+		_ = os.Remove(filename)
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}
+
+func cleanLocalRendezvous(roomCode string) {
+	dir := rendezvousDir()
+	clean := strings.ToUpper(strings.TrimSpace(roomCode))
+	_ = os.Remove(filepath.Join(dir, fmt.Sprintf("%s.offer", clean)))
+	_ = os.Remove(filepath.Join(dir, fmt.Sprintf("%s.answer", clean)))
 }
 
 // DeriveRoomKeys returns a deterministic Ed25519 keypair and public key bytes from a human-readable room code.
@@ -208,64 +259,141 @@ func UnpackDHTToken(roomCode string, data []byte) (string, error) {
 
 // PublishOffer announces the Host's compressed offer token on the DHT under the room code.
 func (r *RoomSignaler) PublishOffer(ctx context.Context, roomCode, offerToken string) error {
-	if strings.TrimSpace(roomCode) == "" {
+	clean := strings.ToUpper(strings.TrimSpace(roomCode))
+	if clean == "" {
 		return ErrRoomEmpty
 	}
 
-	privKey, pub32 := DeriveRoomKeys(roomCode)
+	// 1. Store in local in-memory cache for same-process/same-instance instant resolution
+	r.mu.Lock()
+	r.localOffers[clean] = offerToken
+	if stop, exists := r.stopLoops[clean]; exists {
+		close(stop)
+	}
+	stopChan := make(chan struct{})
+	r.stopLoops[clean] = stopChan
+	r.mu.Unlock()
+
+	// 2. Store in local filesystem rendezvous for instant same-PC discovery
+	writeLocalRendezvous(clean, "offer", offerToken)
+
+	// 3. Publish to BitTorrent Mainline DHT
+	privKey, pub32 := DeriveRoomKeys(clean)
 	salt := []byte("offer")
 	target := bep44.MakeMutableTarget(pub32, salt)
 
-	r.log.Info("Publishing offer to BitTorrent DHT for room [%s]...", strings.ToUpper(roomCode))
+	r.log.Info("Publishing offer to BitTorrent DHT for room [%s]...", clean)
 
-	payload, err := PackDHTToken(roomCode, offerToken)
+	payload, err := PackDHTToken(clean, offerToken)
 	if err != nil {
 		return fmt.Errorf("pack offer token: %w", err)
 	}
 
-	_, err = getput.Put(ctx, target, r.server, salt, func(seq int64) bep44.Put {
-		item, err := bep44.NewItem(payload, salt, seq+1, 0, privKey)
+	putDHT := func() {
+		_, err := getput.Put(ctx, target, r.server, salt, func(seq int64) bep44.Put {
+			item, err := bep44.NewItem(payload, salt, seq+1, 0, privKey)
+			if err != nil {
+				r.log.Error("Failed to build BEP44 offer item: %v", err)
+				return bep44.Put{}
+			}
+			return item.ToPut()
+		})
 		if err != nil {
-			r.log.Error("Failed to build BEP44 offer item: %v", err)
-			return bep44.Put{}
+			r.log.Warn("DHT put offer notice: %v", err)
+		} else {
+			r.log.Info("Offer successfully announced to BitTorrent DHT for room [%s]", clean)
 		}
-		return item.ToPut()
-	})
-	if err != nil {
-		return fmt.Errorf("dht put offer: %w", err)
 	}
 
-	r.log.Info("Offer successfully announced to BitTorrent DHT for room [%s]", strings.ToUpper(roomCode))
+	putDHT()
+
+	// 4. Background re-announcer: keeps refreshing offer on DHT as node table grows
+	go func() {
+		ticker := time.NewTicker(6 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopChan:
+				return
+			case <-ticker.C:
+				putDHT()
+			}
+		}
+	}()
+
 	return nil
+}
+
+func (r *RoomSignaler) cleanupRoom(clean string) {
+	r.mu.Lock()
+	if stop, ok := r.stopLoops[clean]; ok {
+		close(stop)
+		delete(r.stopLoops, clean)
+	}
+	delete(r.answerChans, clean)
+	r.mu.Unlock()
+	cleanLocalRendezvous(clean)
 }
 
 // WaitForAnswer continuously polls the DHT for the Player's answer token under the room code.
 func (r *RoomSignaler) WaitForAnswer(ctx context.Context, roomCode string) (string, error) {
-	if strings.TrimSpace(roomCode) == "" {
+	clean := strings.ToUpper(strings.TrimSpace(roomCode))
+	if clean == "" {
 		return "", ErrRoomEmpty
 	}
 
-	_, pub32 := DeriveRoomKeys(roomCode)
+	// 1. Check in-memory cache
+	r.mu.Lock()
+	if ans, ok := r.localAnswers[clean]; ok && ans != "" {
+		r.mu.Unlock()
+		r.cleanupRoom(clean)
+		r.log.Info("Received player answer from local instance!")
+		return ans, nil
+	}
+	ansChan := make(chan string, 1)
+	r.answerChans[clean] = ansChan
+	r.mu.Unlock()
+
+	defer r.cleanupRoom(clean)
+
+	// 2. Check local machine rendezvous
+	if ans := readLocalRendezvous(clean, "answer"); ans != "" && strings.HasPrefix(ans, "P2P-ANSWER-") {
+		r.log.Info("Received player answer from local machine rendezvous!")
+		return ans, nil
+	}
+
+	// 3. Query BitTorrent DHT
+	_, pub32 := DeriveRoomKeys(clean)
 	salt := []byte("answer")
 	target := bep44.MakeMutableTarget(pub32, salt)
 
-	r.log.Info("Waiting for player answer on BitTorrent DHT for room [%s]...", strings.ToUpper(roomCode))
+	r.log.Info("Waiting for player answer on BitTorrent DHT for room [%s]...", clean)
 
-	ticker := time.NewTicker(2 * time.Second)
+	ticker := time.NewTicker(1500 * time.Millisecond)
 	defer ticker.Stop()
 
 	for {
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
+		case ans := <-ansChan:
+			r.log.Info("Received player answer from local notification!")
+			return ans, nil
 		case <-ticker.C:
+			// Check local machine rendezvous
+			if ans := readLocalRendezvous(clean, "answer"); ans != "" && strings.HasPrefix(ans, "P2P-ANSWER-") {
+				r.log.Info("Received player answer from local machine rendezvous!")
+				return ans, nil
+			}
+
+			// Query remote DHT
 			queryCtx, queryCancel := context.WithTimeout(ctx, 4*time.Second)
 			res, _, err := getput.Get(queryCtx, target, r.server, nil, salt)
 			queryCancel()
 			if err == nil && len(res.V) > 0 {
 				var raw []byte
 				if err := bencode.Unmarshal(res.V, &raw); err == nil && len(raw) > 0 {
-					if ans, err := UnpackDHTToken(roomCode, raw); err == nil && strings.HasPrefix(ans, "P2P-ANSWER-") {
+					if ans, err := UnpackDHTToken(clean, raw); err == nil && strings.HasPrefix(ans, "P2P-ANSWER-") {
 						r.log.Info("Received and decrypted player answer from BitTorrent DHT!")
 						return ans, nil
 					}
@@ -282,20 +410,43 @@ func (r *RoomSignaler) WaitForAnswer(ctx context.Context, roomCode string) (stri
 
 // GetOffer queries the DHT for the Host's offer token under the specified room code.
 func (r *RoomSignaler) GetOffer(ctx context.Context, roomCode string) (string, error) {
-	if strings.TrimSpace(roomCode) == "" {
+	clean := strings.ToUpper(strings.TrimSpace(roomCode))
+	if clean == "" {
 		return "", ErrRoomEmpty
 	}
 
-	_, pub32 := DeriveRoomKeys(roomCode)
+	// 1. Check in-memory cache (instant resolution for same-instance)
+	r.mu.RLock()
+	if offer, ok := r.localOffers[clean]; ok && offer != "" {
+		r.mu.RUnlock()
+		r.log.Info("Resolved room [%s] offer from local instance", clean)
+		return offer, nil
+	}
+	r.mu.RUnlock()
+
+	// 2. Check local machine rendezvous (instant resolution for same-PC)
+	if offer := readLocalRendezvous(clean, "offer"); offer != "" && strings.HasPrefix(offer, "P2P-OFFER-") {
+		r.log.Info("Resolved room [%s] offer from local machine rendezvous", clean)
+		return offer, nil
+	}
+
+	// 3. Query BitTorrent DHT
+	_, pub32 := DeriveRoomKeys(clean)
 	salt := []byte("offer")
 	target := bep44.MakeMutableTarget(pub32, salt)
 
-	r.log.Info("Resolving room [%s] on BitTorrent DHT...", strings.ToUpper(roomCode))
+	r.log.Info("Resolving room [%s] on BitTorrent DHT...", clean)
 
-	ticker := time.NewTicker(2 * time.Second)
+	ticker := time.NewTicker(1500 * time.Millisecond)
 	defer ticker.Stop()
 
 	for {
+		// Re-check local rendezvous on each tick
+		if offer := readLocalRendezvous(clean, "offer"); offer != "" && strings.HasPrefix(offer, "P2P-OFFER-") {
+			r.log.Info("Resolved room [%s] offer from local machine rendezvous", clean)
+			return offer, nil
+		}
+
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
@@ -308,14 +459,14 @@ func (r *RoomSignaler) GetOffer(ctx context.Context, roomCode string) (string, e
 		if err == nil && len(res.V) > 0 {
 			var raw []byte
 			if err := bencode.Unmarshal(res.V, &raw); err == nil && len(raw) > 0 {
-				if offer, err := UnpackDHTToken(roomCode, raw); err == nil && strings.HasPrefix(offer, "P2P-OFFER-") {
-					r.log.Info("Resolved and decrypted room [%s] offer from BitTorrent DHT", strings.ToUpper(roomCode))
+				if offer, err := UnpackDHTToken(clean, raw); err == nil && strings.HasPrefix(offer, "P2P-OFFER-") {
+					r.log.Info("Resolved and decrypted room [%s] offer from BitTorrent DHT", clean)
 					return offer, nil
 				}
 			}
 			var offer string
 			if err := bencode.Unmarshal(res.V, &offer); err == nil && strings.HasPrefix(offer, "P2P-OFFER-") {
-				r.log.Info("Resolved room [%s] offer from BitTorrent DHT", strings.ToUpper(roomCode))
+				r.log.Info("Resolved room [%s] offer from BitTorrent DHT", clean)
 				return offer, nil
 			}
 		}
@@ -330,17 +481,33 @@ func (r *RoomSignaler) GetOffer(ctx context.Context, roomCode string) (string, e
 
 // PublishAnswer publishes the Player's answer token on the DHT under the room code.
 func (r *RoomSignaler) PublishAnswer(ctx context.Context, roomCode, answerToken string) error {
-	if strings.TrimSpace(roomCode) == "" {
+	clean := strings.ToUpper(strings.TrimSpace(roomCode))
+	if clean == "" {
 		return ErrRoomEmpty
 	}
 
-	privKey, pub32 := DeriveRoomKeys(roomCode)
+	// 1. Store in memory and notify local waiter if any
+	r.mu.Lock()
+	r.localAnswers[clean] = answerToken
+	if ch, ok := r.answerChans[clean]; ok {
+		select {
+		case ch <- answerToken:
+		default:
+		}
+	}
+	r.mu.Unlock()
+
+	// 2. Store in local machine rendezvous
+	writeLocalRendezvous(clean, "answer", answerToken)
+
+	// 3. Publish to BitTorrent DHT
+	privKey, pub32 := DeriveRoomKeys(clean)
 	salt := []byte("answer")
 	target := bep44.MakeMutableTarget(pub32, salt)
 
-	r.log.Info("Publishing answer to BitTorrent DHT for room [%s]...", strings.ToUpper(roomCode))
+	r.log.Info("Publishing answer to BitTorrent DHT for room [%s]...", clean)
 
-	payload, err := PackDHTToken(roomCode, answerToken)
+	payload, err := PackDHTToken(clean, answerToken)
 	if err != nil {
 		return fmt.Errorf("pack answer token: %w", err)
 	}
@@ -357,7 +524,7 @@ func (r *RoomSignaler) PublishAnswer(ctx context.Context, roomCode, answerToken 
 		return fmt.Errorf("dht put answer: %w", err)
 	}
 
-	r.log.Info("Answer successfully announced to BitTorrent DHT for room [%s]", strings.ToUpper(roomCode))
+	r.log.Info("Answer successfully announced to BitTorrent DHT for room [%s]", clean)
 	return nil
 }
 
@@ -382,6 +549,10 @@ func (r *RoomSignaler) Close() error {
 		return nil
 	}
 	r.closed = true
+	for _, stop := range r.stopLoops {
+		close(stop)
+	}
+	r.stopLoops = nil
 	if r.server != nil {
 		r.server.Close()
 	}
