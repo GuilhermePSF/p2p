@@ -160,7 +160,7 @@ func runHeadless(isHost, isJoin bool, gamePort, localPort int, offerToken, answe
 				fmt.Fprintf(os.Stderr, "Failed to connect answer from DHT: %v\n", err)
 				os.Exit(1)
 			}
-			fmt.Println("[✔] Player joined! P2P tunnel established.")
+			fmt.Println("[OK] Player joined! P2P tunnel established.")
 			printHeadlessLoop(ctx, hp.Stats())
 			return
 		}
@@ -185,7 +185,7 @@ func runHeadless(isHost, isJoin bool, gamePort, localPort int, offerToken, answe
 					fmt.Fprintf(os.Stderr, "Error applying answer: %v\nPlease try again.\n", err)
 					continue
 				}
-				fmt.Println("[✔] Remote answer applied! Establishing P2P tunnel...")
+				fmt.Println("[OK] Remote answer applied! Establishing P2P tunnel...")
 				break
 			}
 		} else {
@@ -193,7 +193,7 @@ func runHeadless(isHost, isJoin bool, gamePort, localPort int, offerToken, answe
 				fmt.Fprintf(os.Stderr, "Failed to connect answer from flag: %v\n", err)
 				os.Exit(1)
 			}
-			fmt.Println("[✔] Remote answer applied from flag! Establishing P2P tunnel...")
+			fmt.Println("[OK] Remote answer applied from flag! Establishing P2P tunnel...")
 		}
 
 		printHeadlessLoop(ctx, hp.Stats())
@@ -206,7 +206,7 @@ func runHeadless(isHost, isJoin bool, gamePort, localPort int, offerToken, answe
 			fmt.Println("  [2] Manual Token (Air-gapped copy/paste)")
 			sel, _ := promptToken(ctx, "Selection [1/2, default 1]: ", "")
 			if sel == "" || sel == "1" {
-				roomCode, _ = promptToken(ctx, "Enter Room Code (e.g. CRAFT-89): ", "")
+				roomCode, _ = promptToken(ctx, "Enter Room Code (e.g. CRAFT-8910): ", "")
 			}
 		}
 
@@ -222,7 +222,7 @@ func runHeadless(isHost, isJoin bool, gamePort, localPort int, offerToken, answe
 			fmt.Println("\n================== BITTORRENT DHT ROOM ==================")
 			fmt.Printf("SEARCHING ROOM: %s\n", roomCode)
 			fmt.Println("=========================================================")
-			fmt.Println("Locating host offer on BitTorrent DHT (allow 5-15s for DHT lookup)...")
+			fmt.Println("Locating host offer on BitTorrent DHT...")
 
 			offer, err := dhtSignaler.GetOffer(ctx, roomCode)
 			if err != nil {
@@ -230,7 +230,7 @@ func runHeadless(isHost, isJoin bool, gamePort, localPort int, offerToken, answe
 				os.Exit(1)
 			}
 
-			fmt.Printf("\nOffer found! Initializing Join on localhost:%d...\n", localPort)
+			fmt.Printf("\nOffer found! Initializing Join on 127.0.0.1:%d...\n", localPort)
 			cp := p2p.NewClientPeer(p2p.ClientConfig{LocalPort: localPort, OfferToken: offer, Logger: log})
 			defer cp.Close()
 
@@ -249,7 +249,7 @@ func runHeadless(isHost, isJoin bool, gamePort, localPort int, offerToken, answe
 			fmt.Printf("CONNECTED TO ROOM: %s\n", roomCode)
 			fmt.Println("=================================================")
 			fmt.Printf("Local loopback listener ready on 127.0.0.1:%d\n", localPort)
-			fmt.Printf("Point your game client to localhost:%d\n\n", localPort)
+			fmt.Printf("Point your game client to 127.0.0.1:%d\n\n", localPort)
 
 			printHeadlessLoop(ctx, cp.Stats())
 			return

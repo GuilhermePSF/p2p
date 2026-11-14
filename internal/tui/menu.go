@@ -59,7 +59,7 @@ func (a *App) renderMenuView() string {
 	b.WriteString(CardMutedStyle.Render("    Automated peer discovery over decentralized DHT. Zero copy/paste.\n\n"))
 
 	b.WriteString("[2] Join via Room Code (BitTorrent DHT)\n")
-	b.WriteString(CardMutedStyle.Render("    Enter 6-char room code and connect directly to host.\n\n"))
+	b.WriteString(CardMutedStyle.Render("    Enter room code (e.g. CRAFT-8910) and connect directly to host.\n\n"))
 
 	b.WriteString("[3] Host via Manual Token (Air-gapped)\n")
 	b.WriteString(CardMutedStyle.Render("    Generate Base64 offer token for manual copy/paste.\n\n"))

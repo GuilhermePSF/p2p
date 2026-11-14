@@ -225,8 +225,8 @@
           <label>Local Game Port:</label>
           <input type="number" id="hostPortDHT" value="25565" min="1" max="65535">
           <label>Custom Room Code (Optional):</label>
-          <input type="text" id="hostRoomInput" placeholder="Auto-generated if empty (e.g. CRAFT-89)" style="text-transform: uppercase;">
-          <button class="btn btn-primary btn-block" onclick="initDHTHost()">CREATE ROOM (BITTORRENT DHT)</button>
+          <input type="text" id="hostRoomInput" placeholder="Auto-generated if empty (e.g. CRAFT-8910)" style="text-transform: uppercase;">
+          <button class="btn btn-primary btn-block" onclick="initDHTHost(event)">CREATE ROOM (BITTORRENT DHT)</button>
           <div id="hostDHTActive" style="display: none; margin-top: 10px;">
             <div style="padding: 8px; background: #060608; border: 1px solid #38bdf8; margin-bottom: 8px;">
               <div style="color: #666; font-size: 10px;">ACTIVE ROOM CODE:</div>
@@ -244,7 +244,7 @@
         <div id="hostManualSection" style="display: none;">
           <label>Local Game Port:</label>
           <input type="number" id="hostPort" value="25565" min="1" max="65535">
-          <button class="btn btn-primary btn-block" onclick="initHost()">GENERATE INVITE TOKEN</button>
+          <button class="btn btn-primary btn-block" onclick="initHost(event)">GENERATE INVITE TOKEN</button>
 
           <div id="hostStep2" style="display: none; margin-top: 10px;">
             <label>Your Invite Token (Send to Player):</label>
@@ -253,7 +253,7 @@
 
             <label style="margin-top: 6px;">Player Answer Token:</label>
             <textarea id="hostAnswer" placeholder="Paste P2P-ANSWER-... here"></textarea>
-            <button class="btn btn-primary btn-block" onclick="submitAnswer()">CONNECT P2P TUNNEL</button>
+            <button class="btn btn-primary btn-block" onclick="submitAnswer(event)">CONNECT P2P TUNNEL</button>
           </div>
         </div>
       </fieldset>
@@ -271,10 +271,10 @@
           <label>Local Loopback Port:</label>
           <input type="number" id="joinPortDHT" value="25565" min="1" max="65535">
           <label>Room Code:</label>
-          <input type="text" id="joinRoomInput" placeholder="e.g. CRAFT-89" style="text-transform: uppercase;">
-          <button class="btn btn-primary btn-block" onclick="initDHTJoin()">JOIN ROOM (BITTORRENT DHT)</button>
+          <input type="text" id="joinRoomInput" placeholder="e.g. CRAFT-8910" style="text-transform: uppercase;">
+          <button class="btn btn-primary btn-block" onclick="initDHTJoin(event)">JOIN ROOM (BITTORRENT DHT)</button>
           <div id="joinDHTActive" style="display: none; margin-top: 10px; font-size: 11px; color: #4ade80;">
-            > Connected! Point game client to: <strong>localhost:<span id="displayJoinDHTPort">25565</span></strong>
+            > Connected! Point game client to: <strong>127.0.0.1:<span id="displayJoinDHTPort">25565</span></strong>
           </div>
         </div>
 
@@ -285,14 +285,14 @@
 
           <label>Paste Host Invite Token:</label>
           <textarea id="joinOffer" placeholder="Paste P2P-OFFER-... here"></textarea>
-          <button class="btn btn-primary btn-block" onclick="initJoin()">GENERATE ANSWER TOKEN</button>
+          <button class="btn btn-primary btn-block" onclick="initJoin(event)">GENERATE ANSWER TOKEN</button>
 
           <div id="joinStep2" style="display: none; margin-top: 10px;">
             <label>Your Answer Token (Send to Host):</label>
             <textarea id="joinAnswer" readonly></textarea>
             <button class="btn btn-block" onclick="copyText('joinAnswer', 'Answer token copied')">COPY ANSWER TOKEN</button>
             <div style="font-size: 11px; color: #4ade80; margin-top: 6px;">
-              > Point game client to: <strong>localhost:<span id="displayPort">25565</span></strong>
+              > Point game client to: <strong>127.0.0.1:<span id="displayPort">25565</span></strong>
             </div>
           </div>
         </div>
@@ -356,13 +356,15 @@
       document.getElementById('joinManualSection').style.display = sub === 'manual' ? 'block' : 'none';
     }
 
-    async function initDHTHost() {
+    async function initDHTHost(ev) {
       const port = parseInt(document.getElementById('hostPortDHT').value, 10);
       const room = document.getElementById('hostRoomInput').value.trim();
-      const btn = event.target;
-      const origText = btn.innerText;
-      btn.disabled = true;
-      btn.innerText = 'ANNOUNCING ON BITTORRENT DHT...';
+      const btn = ev ? (ev.currentTarget || ev.target) : null;
+      const origText = btn ? btn.innerText : '';
+      if (btn) {
+        btn.disabled = true;
+        btn.innerText = 'ANNOUNCING ON BITTORRENT DHT...';
+      }
 
       try {
         const res = await fetch('/api/dht/host', {
@@ -383,19 +385,23 @@
       } catch (e) {
         alert('Network request failed: ' + e);
       } finally {
-        btn.disabled = false;
-        btn.innerText = origText;
+        if (btn) {
+          btn.disabled = false;
+          btn.innerText = origText;
+        }
       }
     }
 
-    async function initDHTJoin() {
+    async function initDHTJoin(ev) {
       const port = parseInt(document.getElementById('joinPortDHT').value, 10);
       const room = document.getElementById('joinRoomInput').value.trim();
       if (!room) return alert('Enter Room Code first');
-      const btn = event.target;
-      const origText = btn.innerText;
-      btn.disabled = true;
-      btn.innerText = 'LOCATING ROOM ON BITTORRENT DHT...';
+      const btn = ev ? (ev.currentTarget || ev.target) : null;
+      const origText = btn ? btn.innerText : '';
+      if (btn) {
+        btn.disabled = true;
+        btn.innerText = 'LOCATING ROOM ON BITTORRENT DHT...';
+      }
 
       try {
         const res = await fetch('/api/dht/join', {
@@ -414,8 +420,10 @@
       } catch (e) {
         alert('Network request failed: ' + e);
       } finally {
-        btn.disabled = false;
-        btn.innerText = origText;
+        if (btn) {
+          btn.disabled = false;
+          btn.innerText = origText;
+        }
       }
     }
 
@@ -443,12 +451,14 @@
       }
     }
 
-    async function initHost() {
+    async function initHost(ev) {
       const port = parseInt(document.getElementById('hostPort').value, 10);
-      const btn = event.target;
-      const origText = btn.innerText;
-      btn.disabled = true;
-      btn.innerText = 'GATHERING ICE & GENERATING...';
+      const btn = ev ? (ev.currentTarget || ev.target) : null;
+      const origText = btn ? btn.innerText : '';
+      if (btn) {
+        btn.disabled = true;
+        btn.innerText = 'GATHERING ICE & GENERATING...';
+      }
 
       try {
         const res = await fetch('/api/host/init', {
@@ -468,18 +478,22 @@
       } catch (e) {
         alert('Network request failed: ' + e);
       } finally {
-        btn.disabled = false;
-        btn.innerText = origText;
+        if (btn) {
+          btn.disabled = false;
+          btn.innerText = origText;
+        }
       }
     }
 
-    async function submitAnswer() {
+    async function submitAnswer(ev) {
       const token = document.getElementById('hostAnswer').value.trim();
       if (!token) return alert('Paste player answer token first');
-      const btn = event.target;
-      const origText = btn.innerText;
-      btn.disabled = true;
-      btn.innerText = 'CONNECTING P2P TUNNEL...';
+      const btn = ev ? (ev.currentTarget || ev.target) : null;
+      const origText = btn ? btn.innerText : '';
+      if (btn) {
+        btn.disabled = true;
+        btn.innerText = 'CONNECTING P2P TUNNEL...';
+      }
 
       try {
         const res = await fetch('/api/host/answer', {
@@ -496,19 +510,23 @@
       } catch (e) {
         alert('Network request failed: ' + e);
       } finally {
-        btn.disabled = false;
-        btn.innerText = origText;
+        if (btn) {
+          btn.disabled = false;
+          btn.innerText = origText;
+        }
       }
     }
 
-    async function initJoin() {
+    async function initJoin(ev) {
       const port = parseInt(document.getElementById('joinPort').value, 10);
       const token = document.getElementById('joinOffer').value.trim();
       if (!token) return alert('Paste Host invite token first');
-      const btn = event.target;
-      const origText = btn.innerText;
-      btn.disabled = true;
-      btn.innerText = 'GATHERING ICE & CONNECTING...';
+      const btn = ev ? (ev.currentTarget || ev.target) : null;
+      const origText = btn ? btn.innerText : '';
+      if (btn) {
+        btn.disabled = true;
+        btn.innerText = 'GATHERING ICE & CONNECTING...';
+      }
 
       try {
         const res = await fetch('/api/join/init', {
@@ -529,8 +547,10 @@
       } catch (e) {
         alert('Network request failed: ' + e);
       } finally {
-        btn.disabled = false;
-        btn.innerText = origText;
+        if (btn) {
+          btn.disabled = false;
+          btn.innerText = origText;
+        }
       }
     }
 

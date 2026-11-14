@@ -88,9 +88,16 @@ func (s *Server) startTelemetryTicker() {
 		var snap p2p.StatsSnapshot
 		if s.hostPeer != nil {
 			s.hostPeer.Stats().Tick()
+		}
+		if s.clientPeer != nil {
+			s.clientPeer.Stats().Tick()
+		}
+
+		if s.clientPeer != nil && s.clientPeer.Stats().Snapshot().Status == "connected" {
+			snap = s.clientPeer.Stats().Snapshot()
+		} else if s.hostPeer != nil {
 			snap = s.hostPeer.Stats().Snapshot()
 		} else if s.clientPeer != nil {
-			s.clientPeer.Stats().Tick()
 			snap = s.clientPeer.Stats().Snapshot()
 		}
 		s.mu.RUnlock()
