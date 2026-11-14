@@ -31,11 +31,55 @@ func NewTokenCodec() *TokenCodec {
 	return &TokenCodec{}
 }
 
+// CompactSDP trims redundant attributes and components that are not needed for WebRTC DataChannels,
+// dramatically reducing SDP size to fit easily within BitTorrent DHT BEP 44 limits.
+func CompactSDP(sdp string) string {
+	lines := strings.Split(sdp, "\r\n")
+	var kept []string
+	srflxCount := make(map[string]int)
+
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+
+		if strings.HasPrefix(trimmed, "a=candidate:") {
+			fields := strings.Fields(trimmed)
+			// Component 2 is RTCP, which is completely unused for SCTP WebRTC DataChannels
+			if len(fields) >= 2 && fields[1] == "2" {
+				continue
+			}
+			// Filter out internal virtual bridge gateway IPs that can never be routed
+			if strings.Contains(trimmed, "172.17.0.1") ||
+				strings.Contains(trimmed, "172.18.0.1") ||
+				strings.Contains(trimmed, "172.19.0.1") ||
+				strings.Contains(trimmed, "192.168.122.1") {
+				continue
+			}
+			// Limit redundant srflx candidates from multiple STUN servers for the same IP
+			if len(fields) >= 8 {
+				ip := fields[4]
+				candType := fields[7]
+				key := fmt.Sprintf("%s:%s", ip, candType)
+				srflxCount[key]++
+				if candType == "srflx" && srflxCount[key] > 2 {
+					continue
+				}
+			}
+		}
+
+		kept = append(kept, trimmed)
+	}
+
+	return strings.Join(kept, "\r\n") + "\r\n"
+}
+
 // Encode compresses and encodes a session description into a URL-safe Base64 token with an appropriate prefix.
 func (c *TokenCodec) Encode(desc webrtc.SessionDescription) (string, error) {
 	payload := SessionPayload{
 		Type: desc.Type,
-		SDP:  desc.SDP,
+		SDP:  CompactSDP(desc.SDP),
 	}
 
 	rawJSON, err := json.Marshal(payload)
@@ -96,6 +140,39 @@ func (c *TokenCodec) Decode(token string) (*webrtc.SessionDescription, error) {
 		Type: payload.Type,
 		SDP:  payload.SDP,
 	}, nil
+}
+
+// TokenToCompressedBytes extracts the raw compressed zlib bytes from a token without Base64 overhead.
+func TokenToCompressedBytes(token string) (byte, []byte, error) {
+	clean := strings.TrimSpace(token)
+	var typeByte byte
+	if strings.HasPrefix(clean, OfferPrefix) {
+		typeByte = 0x01
+		clean = strings.TrimPrefix(clean, OfferPrefix)
+	} else if strings.HasPrefix(clean, AnswerPrefix) {
+		typeByte = 0x02
+		clean = strings.TrimPrefix(clean, AnswerPrefix)
+	} else {
+		return 0, nil, ErrInvalidToken
+	}
+
+	compressed, err := base64.RawURLEncoding.DecodeString(clean)
+	if err != nil {
+		compressed, err = base64.StdEncoding.DecodeString(clean)
+		if err != nil {
+			return 0, nil, ErrInvalidToken
+		}
+	}
+	return typeByte, compressed, nil
+}
+
+// CompressedBytesToToken reconstructs a full token from type byte and raw compressed zlib bytes.
+func CompressedBytesToToken(typeByte byte, compressed []byte) string {
+	encoded := base64.RawURLEncoding.EncodeToString(compressed)
+	if typeByte == 0x02 {
+		return AnswerPrefix + encoded
+	}
+	return OfferPrefix + encoded
 }
 
 // Global convenience wrappers

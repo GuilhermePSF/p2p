@@ -8,6 +8,7 @@ import (
 
 	"github.com/anacrolix/dht/v2/krpc"
 	"playp2p/internal/logger"
+	"playp2p/internal/p2p"
 )
 
 func TestDHT_RoomKeysDeterminism(t *testing.T) {
@@ -101,3 +102,39 @@ func TestDHT_LocalRoomHandshake(t *testing.T) {
 		t.Fatalf("expected answer %q, got %q", answerToken, retrievedAnswer)
 	}
 }
+
+func TestDHT_PackUnpack(t *testing.T) {
+	room := "LAVA-4291"
+	hp := p2p.NewHostPeer(p2p.HostConfig{GamePort: 25565})
+	defer hp.Close()
+
+	token, err := hp.Init(t.Context())
+	if err != nil {
+		t.Fatalf("Init failed: %v", err)
+	}
+
+	packed, err := PackDHTToken(room, token)
+	if err != nil {
+		t.Fatalf("PackDHTToken: %v", err)
+	}
+
+	if len(packed) > 900 {
+		t.Fatalf("packed token %d bytes exceeds safe BEP 44 limit (900)", len(packed))
+	}
+
+	unpacked, err := UnpackDHTToken(room, packed)
+	if err != nil {
+		t.Fatalf("UnpackDHTToken: %v", err)
+	}
+
+	if unpacked != token {
+		t.Fatalf("unpacked token mismatch")
+	}
+
+	// Unpacking with wrong room code must fail authentication
+	_, err = UnpackDHTToken("WRONG-9999", packed)
+	if err == nil {
+		t.Fatalf("expected error unpacking with wrong room code, got nil")
+	}
+}
+

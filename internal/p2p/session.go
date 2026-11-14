@@ -3,6 +3,7 @@ package p2p
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -36,6 +37,16 @@ func NewSession(ctx context.Context, log *logger.Logger) (*Session, error) {
 
 	settingEngine := webrtc.SettingEngine{}
 	settingEngine.SetICETimeouts(5*time.Second, 15*time.Second, 2*time.Second)
+	settingEngine.SetInterfaceFilter(func(name string) bool {
+		lower := strings.ToLower(name)
+		if strings.HasPrefix(lower, "docker") ||
+			strings.HasPrefix(lower, "br-") ||
+			strings.HasPrefix(lower, "veth") ||
+			strings.HasPrefix(lower, "virbr") {
+			return false
+		}
+		return true
+	})
 
 	api := webrtc.NewAPI(webrtc.WithSettingEngine(settingEngine))
 	pc, err := api.NewPeerConnection(webrtc.Configuration{

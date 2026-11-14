@@ -11,5 +11,5 @@ else
     source .venv/bin/activate
 fi
 
-echo "🚀 Starting PlayP2P Documentation server on http://127.0.0.1:8000 ..."
+echo "Documentation server on http://127.0.0.1:8000 ..."
 mkdocs serve -a 127.0.0.1:8000

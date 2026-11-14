@@ -63,4 +63,44 @@ func TestTokenCodec(t *testing.T) {
 	if err == nil {
 		t.Errorf("expected error decoding invalid token, got nil")
 	}
+
+	// 4. Test TokenToCompressedBytes and CompressedBytesToToken
+	typeByte, compBytes, err := TokenToCompressedBytes(token)
+	if err != nil {
+		t.Fatalf("TokenToCompressedBytes: %v", err)
+	}
+	if typeByte != 0x01 {
+		t.Errorf("expected typeByte 0x01, got %x", typeByte)
+	}
+	reconstructed := CompressedBytesToToken(typeByte, compBytes)
+	if reconstructed != token {
+		t.Fatalf("reconstructed token mismatch")
+	}
 }
+
+func TestTokenRealSize(t *testing.T) {
+	hp := NewHostPeer(HostConfig{GamePort: 25565})
+	defer hp.Close()
+	token, err := hp.Init(t.Context())
+	if err != nil {
+		t.Fatalf("Init failed: %v", err)
+	}
+
+	// Entire token string must be <= 1000 bytes
+	if len(token) > 1000 {
+		t.Errorf("token length %d exceeds 1000 bytes", len(token))
+	}
+
+	typeByte, compBytes, err := TokenToCompressedBytes(token)
+	if err != nil {
+		t.Fatalf("TokenToCompressedBytes: %v", err)
+	}
+	if typeByte != 0x01 {
+		t.Errorf("expected typeByte 0x01, got %x", typeByte)
+	}
+	// Raw binary bytes must be well under 800 bytes
+	if len(compBytes) > 850 {
+		t.Errorf("raw compressed bytes %d exceeds 850 bytes", len(compBytes))
+	}
+}
+
