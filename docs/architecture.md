@@ -1,4 +1,4 @@
-# Network Architecture
+# Player2P
 
 `playp2p` creates a high-performance, transparent TCP-over-WebRTC bridge. This document outlines how game packets travel between local TCP sockets and encrypted WebRTC DataChannels.
 

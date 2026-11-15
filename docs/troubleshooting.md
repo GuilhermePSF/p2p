@@ -19,9 +19,9 @@ WebRTC UDP hole punching relies on how residential routers map internal private 
 If both the host and the player are behind strict **Symmetric NAT** (common on cellular/mobile hotspots and some corporate networks), standard UDP hole punching cannot predict the remote port mappings.
 
 **Mitigations for Symmetric NAT**:
-1. **Asymmetric Pairings**: Hole punching succeeds if at least one participant is behind a Cone NAT or has a direct public IP. Have the player with standard residential broadband host the room.
-2. **UPnP (Universal Plug and Play)**: Ensure UPnP is enabled in your home router settings so `playp2p` can map external ports directly.
-3. **Single Port Forward**: If both players have Symmetric NAT, having the host forward a single UDP port on their router allows incoming connections immediately.
+- **Asymmetric Pairings**: Hole punching succeeds if at least one participant is behind a Cone NAT or has a direct public IP. Have the player with standard residential broadband host the room.
+- **UPnP (Universal Plug and Play)**: Ensure UPnP is enabled in your home router settings so `playp2p` can map external ports directly.
+- **Single Port Forward**: If both players have Symmetric NAT, having the host forward a single UDP port on their router allows incoming connections immediately.
 
 ---
 

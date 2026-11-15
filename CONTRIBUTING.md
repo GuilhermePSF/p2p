@@ -13,7 +13,7 @@ We maintain a strict and uncompromising stance regarding automated code generati
 - Hallucinated APIs, unnecessary abstractions, redundant boilerplate, and unverified logic will be rejected immediately.
 
 ### Mandatory Disclosure
-- If an AI tool was used to assist in writing, structuring, or drafting any portion of your submission, **you must explicitly disclose this** in your Pull Request description and commit message (e.g., specifying which tool was used and for which components).
+- If an AI tool was used to assist in writing, structuring, or drafting any portion of your submission, **you must explicitly disclose this** in your Pull Request description.
 
 ### Total Author Accountability
 - As the committer, **you are 100% responsible for every single line of code you submit**.
@@ -24,7 +24,7 @@ We maintain a strict and uncompromising stance regarding automated code generati
 - AI tools are welcome and encouraged for:
   - Adversarial code review and sanity checking.
   - Discovering security flaws, edge cases, and protocol weaknesses.
-  - Identifying concurrency race conditions or memory leaks.
+  - Identifying concurrency race conditions.
   - Generating ideas for test cases and failure scenarios.
 
 ---

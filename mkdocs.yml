@@ -49,7 +49,7 @@ nav:
   - Overview: index.md
   - Player Guide: guides/player-guide.md
   - Signaling Modes: signaling-modes.md
-  - Network Architecture: architecture.md
+  - Player2P: architecture.md
   - Interface Reference: guides/interfaces.md
   - Performance & Benchmarks: performance.md
   - Technical Comparison: comparison.md

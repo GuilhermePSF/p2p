@@ -26,7 +26,7 @@ This documentation is organized into two primary tracks:
 
 2. **For Engineers & Network Administrators**:
    - [Signaling Modes](signaling-modes.md): In-depth breakdown of BitTorrent DHT rendezvous vs. Manual Token exchange and cryptographic security guarantees.
-   - [Network Architecture](architecture.md): Deep dive into STUN NAT discovery, UDP hole punching, DataChannel framing, and multiplexing.
+   - [Player2P](architecture.md): Deep dive into STUN NAT discovery, UDP hole punching, DataChannel framing, and multiplexing.
    - [Performance & Benchmarks](performance.md): Latency analysis, buffer pooling, and memory footprint benchmarks.
    - [Technical Comparison](comparison.md): Architectural comparison against solutions like ngrok, playit.gg, Essential Mod, e4mc, and Tailscale.
    - [Troubleshooting](troubleshooting.md): Diagnosis of Symmetric NAT restrictions, firewall rules, and loopback connectivity issues.
