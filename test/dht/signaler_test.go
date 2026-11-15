@@ -1,4 +1,4 @@
-package dht
+package dht_test
 
 import (
 	"context"
@@ -7,13 +7,14 @@ import (
 	"time"
 
 	"github.com/anacrolix/dht/v2/krpc"
+	"playp2p/internal/dht"
 	"playp2p/internal/logger"
 	"playp2p/internal/p2p"
 )
 
 func TestDHT_RoomKeysDeterminism(t *testing.T) {
-	k1, pub1 := DeriveRoomKeys("craft-89")
-	k2, pub2 := DeriveRoomKeys("CRAFT-89  ")
+	k1, pub1 := dht.DeriveRoomKeys("craft-89")
+	k2, pub2 := dht.DeriveRoomKeys("CRAFT-89  ")
 
 	if pub1 != pub2 {
 		t.Fatalf("expected identical public keys for case-insensitive room code")
@@ -39,7 +40,7 @@ func TestDHT_LocalRoomHandshake(t *testing.T) {
 	u1 := c1.LocalAddr().(*net.UDPAddr)
 	u2 := c2.LocalAddr().(*net.UDPAddr)
 
-	s1, err := NewCustomSignaler(Config{
+	s1, err := dht.NewCustomSignaler(dht.Config{
 		Conn:   c1,
 		Logger: log,
 	})
@@ -48,7 +49,7 @@ func TestDHT_LocalRoomHandshake(t *testing.T) {
 	}
 	defer s1.Close()
 
-	s2, err := NewCustomSignaler(Config{
+	s2, err := dht.NewCustomSignaler(dht.Config{
 		Conn:   c2,
 		Logger: log,
 	})
@@ -113,7 +114,7 @@ func TestDHT_PackUnpack(t *testing.T) {
 		t.Fatalf("Init failed: %v", err)
 	}
 
-	packed, err := PackDHTToken(room, token)
+	packed, err := dht.PackDHTToken(room, token)
 	if err != nil {
 		t.Fatalf("PackDHTToken: %v", err)
 	}
@@ -122,7 +123,7 @@ func TestDHT_PackUnpack(t *testing.T) {
 		t.Fatalf("packed token %d bytes exceeds safe BEP 44 limit (900)", len(packed))
 	}
 
-	unpacked, err := UnpackDHTToken(room, packed)
+	unpacked, err := dht.UnpackDHTToken(room, packed)
 	if err != nil {
 		t.Fatalf("UnpackDHTToken: %v", err)
 	}
@@ -132,7 +133,7 @@ func TestDHT_PackUnpack(t *testing.T) {
 	}
 
 	// Unpacking with wrong room code must fail authentication
-	_, err = UnpackDHTToken("WRONG-9999", packed)
+	_, err = dht.UnpackDHTToken("WRONG-9999", packed)
 	if err == nil {
 		t.Fatalf("expected error unpacking with wrong room code, got nil")
 	}
@@ -149,13 +150,13 @@ func TestDHT_SameMachineTwoNodesRendezvous(t *testing.T) {
 		t.Fatalf("c2: %v", err)
 	}
 
-	s1, err := NewCustomSignaler(Config{Conn: c1, Logger: log})
+	s1, err := dht.NewCustomSignaler(dht.Config{Conn: c1, Logger: log})
 	if err != nil {
 		t.Fatalf("s1: %v", err)
 	}
 	defer s1.Close()
 
-	s2, err := NewCustomSignaler(Config{Conn: c2, Logger: log})
+	s2, err := dht.NewCustomSignaler(dht.Config{Conn: c2, Logger: log})
 	if err != nil {
 		t.Fatalf("s2: %v", err)
 	}
@@ -196,5 +197,3 @@ func TestDHT_SameMachineTwoNodesRendezvous(t *testing.T) {
 		t.Fatalf("expected answer %s, got %s", answerToken, retrievedAnswer)
 	}
 }
-
-

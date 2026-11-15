@@ -1,4 +1,4 @@
-package gui
+package gui_test
 
 import (
 	"bytes"
@@ -9,18 +9,20 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"playp2p/internal/gui"
 	"playp2p/internal/logger"
 )
 
 func TestGUI_JSONErrorResponses(t *testing.T) {
-	s := NewServer(logger.DefaultLogger)
+	s := gui.NewServer(logger.DefaultLogger)
+	handler := s.Handler()
 
 	// Test 1: handleHostAnswer without hostPeer initialized
 	body := bytes.NewBufferString(`{"token":"P2P-ANSWER-XYZ"}`)
 	req := httptest.NewRequest("POST", "/api/host/answer", body)
 	rec := httptest.NewRecorder()
 
-	s.handleHostAnswer(rec, req)
+	handler.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected status 400, got %d", rec.Code)
@@ -42,7 +44,7 @@ func TestGUI_JSONErrorResponses(t *testing.T) {
 	req = httptest.NewRequest("POST", "/api/host/answer", body)
 	rec = httptest.NewRecorder()
 
-	s.handleHostAnswer(rec, req)
+	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected status 400, got %d", rec.Code)
 	}
@@ -55,7 +57,7 @@ func TestGUI_JSONErrorResponses(t *testing.T) {
 	req = httptest.NewRequest("POST", "/api/join/init", body)
 	rec = httptest.NewRecorder()
 
-	s.handleJoinInit(rec, req)
+	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected status 400, got %d", rec.Code)
 	}
@@ -65,13 +67,14 @@ func TestGUI_JSONErrorResponses(t *testing.T) {
 }
 
 func TestGUI_HostAndClientCoexistence(t *testing.T) {
-	s := NewServer(logger.DefaultLogger)
+	s := gui.NewServer(logger.DefaultLogger)
+	handler := s.Handler()
 
 	// Initialize Host
 	body := bytes.NewBufferString(`{"port":25565}`)
 	req := httptest.NewRequest("POST", "/api/host/init", body)
 	rec := httptest.NewRecorder()
-	s.handleHostInit(rec, req)
+	handler.ServeHTTP(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected host init 200, got %d: %s", rec.Code, rec.Body.String())
@@ -94,7 +97,7 @@ func TestGUI_HostAndClientCoexistence(t *testing.T) {
 	joinBody := bytes.NewBufferString(fmt.Sprintf(`{"port":%d,"token":"%s"}`, freePort, offerToken))
 	joinReq := httptest.NewRequest("POST", "/api/join/init", joinBody)
 	joinRec := httptest.NewRecorder()
-	s.handleJoinInit(joinRec, joinReq)
+	handler.ServeHTTP(joinRec, joinReq)
 
 	if joinRec.Code != http.StatusOK {
 		t.Fatalf("expected join init 200, got %d: %s", joinRec.Code, joinRec.Body.String())
@@ -106,15 +109,10 @@ func TestGUI_HostAndClientCoexistence(t *testing.T) {
 	answerToken := joinRes["token"].(string)
 
 	// Verify hostPeer is STILL alive and was not destroyed by join init!
-	s.mu.RLock()
-	hp := s.hostPeer
-	cp := s.clientPeer
-	s.mu.RUnlock()
-
-	if hp == nil {
+	if s.HostPeer() == nil {
 		t.Fatalf("hostPeer was destroyed by join init!")
 	}
-	if cp == nil {
+	if s.ClientPeer() == nil {
 		t.Fatalf("clientPeer is nil!")
 	}
 
@@ -122,7 +120,7 @@ func TestGUI_HostAndClientCoexistence(t *testing.T) {
 	ansBody := bytes.NewBufferString(`{"token":"` + answerToken + `"}`)
 	ansReq := httptest.NewRequest("POST", "/api/host/answer", ansBody)
 	ansRec := httptest.NewRecorder()
-	s.handleHostAnswer(ansRec, ansReq)
+	handler.ServeHTTP(ansRec, ansReq)
 
 	if ansRec.Code != http.StatusOK {
 		t.Fatalf("expected host answer 200, got %d: %s", ansRec.Code, ansRec.Body.String())

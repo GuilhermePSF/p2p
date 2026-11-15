@@ -1,14 +1,15 @@
-package p2p
+package p2p_test
 
 import (
 	"strings"
 	"testing"
 
 	"github.com/pion/webrtc/v4"
+	"playp2p/internal/p2p"
 )
 
 func TestTokenCodec(t *testing.T) {
-	codec := NewTokenCodec()
+	codec := p2p.NewTokenCodec()
 	sampleSDP := "v=0\r\no=- 12345 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 127.0.0.1\r\na=mid:0\r\na=sctp-port:5000\r\n"
 
 	// 1. Test Offer
@@ -21,8 +22,8 @@ func TestTokenCodec(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Encode offer: %v", err)
 	}
-	if !strings.HasPrefix(token, OfferPrefix) {
-		t.Errorf("expected %s prefix, got: %s", OfferPrefix, token)
+	if !strings.HasPrefix(token, p2p.OfferPrefix) {
+		t.Errorf("expected %s prefix, got: %s", p2p.OfferPrefix, token)
 	}
 
 	decoded, err := codec.Decode(token)
@@ -46,8 +47,8 @@ func TestTokenCodec(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Encode answer: %v", err)
 	}
-	if !strings.HasPrefix(ansToken, AnswerPrefix) {
-		t.Errorf("expected %s prefix, got: %s", AnswerPrefix, ansToken)
+	if !strings.HasPrefix(ansToken, p2p.AnswerPrefix) {
+		t.Errorf("expected %s prefix, got: %s", p2p.AnswerPrefix, ansToken)
 	}
 
 	decodedAns, err := codec.Decode(ansToken)
@@ -65,21 +66,21 @@ func TestTokenCodec(t *testing.T) {
 	}
 
 	// 4. Test TokenToCompressedBytes and CompressedBytesToToken
-	typeByte, compBytes, err := TokenToCompressedBytes(token)
+	typeByte, compBytes, err := p2p.TokenToCompressedBytes(token)
 	if err != nil {
 		t.Fatalf("TokenToCompressedBytes: %v", err)
 	}
 	if typeByte != 0x01 {
 		t.Errorf("expected typeByte 0x01, got %x", typeByte)
 	}
-	reconstructed := CompressedBytesToToken(typeByte, compBytes)
+	reconstructed := p2p.CompressedBytesToToken(typeByte, compBytes)
 	if reconstructed != token {
 		t.Fatalf("reconstructed token mismatch")
 	}
 }
 
 func TestTokenRealSize(t *testing.T) {
-	hp := NewHostPeer(HostConfig{GamePort: 25565})
+	hp := p2p.NewHostPeer(p2p.HostConfig{GamePort: 25565})
 	defer hp.Close()
 	token, err := hp.Init(t.Context())
 	if err != nil {
@@ -91,16 +92,15 @@ func TestTokenRealSize(t *testing.T) {
 		t.Errorf("token length %d exceeds 1000 bytes", len(token))
 	}
 
-	typeByte, compBytes, err := TokenToCompressedBytes(token)
+	typeByte, compBytes, err := p2p.TokenToCompressedBytes(token)
 	if err != nil {
 		t.Fatalf("TokenToCompressedBytes: %v", err)
 	}
 	if typeByte != 0x01 {
 		t.Errorf("expected typeByte 0x01, got %x", typeByte)
 	}
-	// Raw binary bytes must be well under 800 bytes
+	// Raw compressed bytes must be well under 850 bytes
 	if len(compBytes) > 850 {
 		t.Errorf("raw compressed bytes %d exceeds 850 bytes", len(compBytes))
 	}
 }
-

@@ -479,3 +479,91 @@ func min(a, b int) int {
 	}
 	return b
 }
+
+// CurrentView returns the active view type.
+func (a *App) CurrentView() ViewType { return a.currentView }
+
+// SetCurrentView updates the active view type.
+func (a *App) SetCurrentView(v ViewType) { a.currentView = v }
+
+// IsHost returns whether the TUI is running in host mode.
+func (a *App) IsHost() bool { return a.isHost }
+
+// SetIsHost configures the host mode flag.
+func (a *App) SetIsHost(h bool) { a.isHost = h }
+
+// UseDHT returns whether the TUI is using BitTorrent DHT signaling.
+func (a *App) UseDHT() bool { return a.useDHT }
+
+// SetUseDHT configures the DHT signaling flag.
+func (a *App) SetUseDHT(u bool) { a.useDHT = u }
+
+// HostStep returns the current step in the host workflow.
+func (a *App) HostStep() HostStep { return a.hostStep }
+
+// SetHostStep sets the host workflow step.
+func (a *App) SetHostStep(s HostStep) { a.hostStep = s }
+
+// JoinStep returns the current step in the join workflow.
+func (a *App) JoinStep() JoinStep { return a.joinStep }
+
+// SetJoinStep sets the join workflow step.
+func (a *App) SetJoinStep(s JoinStep) { a.joinStep = s }
+
+// RoomCode returns the current room code.
+func (a *App) RoomCode() string { return a.roomCode }
+
+// SetRoomCode sets the current room code.
+func (a *App) SetRoomCode(r string) { a.roomCode = r }
+
+// GeneratedToken returns the current generated token.
+func (a *App) GeneratedToken() string { return a.generatedToken }
+
+// SetGeneratedToken sets the generated token.
+func (a *App) SetGeneratedToken(t string) { a.generatedToken = t }
+
+// FocusIdx returns the active focus index.
+func (a *App) FocusIdx() int { return a.focusIdx }
+
+// SetFocusIdx updates the active focus index.
+func (a *App) SetFocusIdx(idx int) { a.focusIdx = idx }
+
+// Toast returns the current toast message.
+func (a *App) Toast() string { return a.toast }
+
+// SetToast sets a toast message with an expiration timestamp.
+func (a *App) SetToast(msg string, exp time.Time) {
+	a.toast = msg
+	a.toastExpires = exp
+}
+
+// IsInputFocused returns true if any text input currently has focus.
+func (a *App) IsInputFocused() bool { return a.isInputFocused() }
+
+// AnswerInput returns a pointer to the answer text input model.
+func (a *App) AnswerInput() *textinput.Model { return &a.answerInput }
+
+// TokenInput returns a pointer to the token text input model.
+func (a *App) TokenInput() *textinput.Model { return &a.tokenInput }
+
+// PortInput returns a pointer to the port text input model.
+func (a *App) PortInput() *textinput.Model { return &a.portInput }
+
+// RoomInput returns a pointer to the room text input model.
+func (a *App) RoomInput() *textinput.Model { return &a.roomInput }
+
+// ClientPeer returns the active client peer instance.
+func (a *App) ClientPeer() *p2p.ClientPeer { return a.clientPeer }
+
+// SetClientPeer sets the active client peer instance.
+func (a *App) SetClientPeer(cp *p2p.ClientPeer) { a.clientPeer = cp }
+
+// UpdateFocus recalculates the focused input based on focusIdx and active view.
+func (a *App) UpdateFocus() { a.updateFocus() }
+
+// HandleResize updates the viewport geometry based on new terminal window dimensions.
+func (a *App) HandleResize(msg tea.WindowSizeMsg) { a.handleResize(msg) }
+
+// Logger returns the app logger instance.
+func (a *App) Logger() *logger.Logger { return a.log }
+

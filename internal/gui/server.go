@@ -41,6 +41,34 @@ func NewServer(l *logger.Logger) *Server {
 	}
 }
 
+// Handler returns the HTTP handler with all GUI and API routes mounted.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", s.handleIndex)
+	mux.HandleFunc("/ws", s.handleWS)
+	mux.HandleFunc("/api/stats", s.handleStats)
+	mux.HandleFunc("/api/host/init", s.handleHostInit)
+	mux.HandleFunc("/api/host/answer", s.handleHostAnswer)
+	mux.HandleFunc("/api/join/init", s.handleJoinInit)
+	mux.HandleFunc("/api/dht/host", s.handleDHTHost)
+	mux.HandleFunc("/api/dht/join", s.handleDHTJoin)
+	return mux
+}
+
+// HostPeer returns the currently active HostPeer, if any.
+func (s *Server) HostPeer() *p2p.HostPeer {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.hostPeer
+}
+
+// ClientPeer returns the currently active ClientPeer, if any.
+func (s *Server) ClientPeer() *p2p.ClientPeer {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.clientPeer
+}
+
 // Start binds the listener, registers routes, and starts telemetry broadcast.
 func (s *Server) Start(port int) (string, error) {
 	listenAddr := fmt.Sprintf("127.0.0.1:%d", port)
@@ -51,17 +79,7 @@ func (s *Server) Start(port int) (string, error) {
 	s.listener = ln
 	s.actualURL = fmt.Sprintf("http://%s", ln.Addr().String())
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("/", s.handleIndex)
-	mux.HandleFunc("/ws", s.handleWS)
-	mux.HandleFunc("/api/stats", s.handleStats)
-	mux.HandleFunc("/api/host/init", s.handleHostInit)
-	mux.HandleFunc("/api/host/answer", s.handleHostAnswer)
-	mux.HandleFunc("/api/join/init", s.handleJoinInit)
-	mux.HandleFunc("/api/dht/host", s.handleDHTHost)
-	mux.HandleFunc("/api/dht/join", s.handleDHTJoin)
-
-	s.httpServer = &http.Server{Handler: mux}
+	s.httpServer = &http.Server{Handler: s.Handler()}
 
 	// Forward system logs to GUI clients
 	s.log.Subscribe(func(entry logger.LogEntry) {
