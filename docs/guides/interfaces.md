@@ -36,6 +36,12 @@ Running `playp2p` with no arguments starts the local web GUI server:
 - **Join Game Card**: Enter the host's room code or paste an invite token.
 - **Live Telemetry Bar**: Displays real-time connection status (`idle`, `gathering`, `connected`), RTT ping in milliseconds, active connection count, and upstream/downstream transfer rates.
 - **System Log Console**: Streams live application logs with timestamp and level filters.
+- **Turn Off Button**: Prompts to shut down this instance or terminate all lingering background instances.
+
+### Desktop Tray & Watchdog Behavior
+- **System Tray**: Minimizes to the system notification area on Linux and Windows. Left-clicking or opening the tray menu allows reopening the dashboard or quitting.
+- **Windows Console Suppression**: When launched from Windows Explorer, the console window is suppressed immediately.
+- **60-Second Watchdog**: When all browser tabs are closed, playp2p begins a 60-second inactivity countdown before cleanly shutting down. If a tunnel session is actively transferring game data, shutdown is deferred until players disconnect.
 
 ---
 

@@ -179,6 +179,52 @@
     .tag-CONN { color: #fbbf24; }
     .tag-ERROR { color: #f87171; }
 
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+    .btn-danger {
+      background: #241113;
+      border: 1px solid #7f1d1d;
+      color: #f87171;
+    }
+    .btn-danger:hover {
+      background: #3b1317;
+      border-color: #ef4444;
+      color: #fff;
+    }
+    .btn-sm {
+      padding: 4px 10px;
+      font-size: 11px;
+    }
+    .modal-overlay {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100vw;
+      height: 100vh;
+      background: rgba(0, 0, 0, 0.8);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+    }
+    .modal-box {
+      background: #111216;
+      border: 1px solid #333;
+      padding: 20px;
+      width: 90%;
+      max-width: 440px;
+    }
+    .modal-title {
+      font-weight: 700;
+      font-size: 13px;
+      color: #fff;
+      margin-bottom: 12px;
+      letter-spacing: 0.5px;
+    }
+
     #toast {
       position: fixed;
       bottom: 14px;
@@ -198,11 +244,32 @@
 
   <header>
     <div class="brand">PLAYP2P // TERMINAL BRIDGE</div>
-    <div class="status-bar">
-      <div>STATUS: <span id="statusVal">INITIALIZING</span></div>
-      <div>PING: <span id="pingVal">--</span></div>
+    <div class="header-right">
+      <div class="status-bar">
+        <div>STATUS: <span id="statusVal">INITIALIZING</span></div>
+        <div>PING: <span id="pingVal">--</span></div>
+      </div>
+      <button class="btn btn-danger btn-sm" onclick="openShutdownModal()">TURN OFF</button>
     </div>
   </header>
+
+  <div id="shutdownModal" class="modal-overlay" style="display: none;">
+    <div class="modal-box">
+      <div class="modal-title">[ SHUT DOWN PLAYP2P ]</div>
+      <p style="color: #9ca3af; font-size: 12px; margin-bottom: 16px;">
+        Choose whether to turn off only this session or kill all lingering background instances.
+      </p>
+      <button class="btn btn-primary btn-block" style="margin-bottom: 8px;" onclick="executeShutdown(false)">
+        TURN OFF THIS INSTANCE
+      </button>
+      <button class="btn btn-danger btn-block" style="margin-bottom: 14px;" onclick="executeShutdown(true)">
+        KILL ALL INSTANCES
+      </button>
+      <button class="btn btn-block" onclick="closeShutdownModal()">
+        CANCEL
+      </button>
+    </div>
+  </div>
 
   <div class="nav">
     <button id="navHost" class="nav-btn active" onclick="setMode('host')">[1] HOST (SERVER)</button>
@@ -592,6 +659,34 @@
         }
       };
       ws.onclose = () => setTimeout(connectWS, 2000);
+    }
+
+    function openShutdownModal() {
+      document.getElementById('shutdownModal').style.display = 'flex';
+    }
+
+    function closeShutdownModal() {
+      document.getElementById('shutdownModal').style.display = 'none';
+    }
+
+    async function executeShutdown(all) {
+      closeShutdownModal();
+      showToast(all ? 'Killing all instances...' : 'Shutting down PlayP2P...');
+      try {
+        await fetch('/api/shutdown' + (all ? '?all=true' : ''), { method: 'POST' });
+      } catch (e) {}
+
+      document.body.innerHTML = `
+        <div style="display: flex; height: 90vh; align-items: center; justify-content: center; text-align: center;">
+          <div style="background: #111216; border: 1px solid #333; padding: 32px 40px; max-width: 480px;">
+            <div style="font-weight: 700; color: #fff; font-size: 15px; margin-bottom: 10px;">PLAYP2P STOPPED</div>
+            <div style="color: #888; font-size: 12px; margin-bottom: 16px;">
+              ${all ? 'All PlayP2P instances have been terminated.' : 'This PlayP2P instance has been cleanly shut down.'}
+            </div>
+            <div style="color: #555; font-size: 11px;">You may safely close this browser window.</div>
+          </div>
+        </div>
+      `;
     }
 
     connectWS();

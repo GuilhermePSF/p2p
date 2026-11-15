@@ -12,6 +12,7 @@ import (
 	"playp2p/internal/cli"
 	"playp2p/internal/gui"
 	"playp2p/internal/logger"
+	"playp2p/internal/tray"
 	"playp2p/internal/tui"
 )
 
@@ -62,6 +63,9 @@ func main() {
 }
 
 func runGUI(port int, noBrowser bool, log *logger.Logger) {
+	// Hide command prompt window on Windows when launched from Explorer
+	gui.HideConsole()
+
 	fmt.Println("Starting PlayP2P Web GUI...")
 
 	server := gui.NewServer(log)
@@ -83,14 +87,32 @@ func runGUI(port int, noBrowser bool, log *logger.Logger) {
 		}
 	}
 
-	fmt.Println("Press Ctrl+C to stop.")
+	fmt.Println("Running in background tray. Press Ctrl+C or use system tray / Web UI to exit.")
 
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
-	<-ctx.Done()
+	// Wire server shutdown triggers (watchdog or /api/shutdown) into tray
+	server.SetShutdownCallback(func() {
+		tray.Quit()
+	})
 
-	fmt.Println("\nShutting down PlayP2P GUI...")
-	server.Stop()
+	// Handle OS signals (SIGINT, SIGTERM)
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-sigCh
+		fmt.Println("\nReceived termination signal. Shutting down...")
+		server.Stop()
+		tray.Quit()
+	}()
+
+	// Start system tray event loop (blocks until Quit)
+	tray.Run(url, func() {
+		server.Stop()
+	}, func() {
+		gui.KillOtherInstances()
+		server.Stop()
+	})
+
+	fmt.Println("PlayP2P has stopped.")
 }
 
 func runTUI() {

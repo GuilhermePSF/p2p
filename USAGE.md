@@ -27,6 +27,12 @@ Opens `http://127.0.0.1:38241` in your browser.
 2. Click **Join Room**.
 3. Open your game client and connect to `127.0.0.1:25565`.
 
+### Background, Tray & Watchdog:
+- **System Tray**: Minimizes to the notification area on Linux and Windows. Click the icon to reopen the GUI or quit.
+- **Windows Auto-Hide**: Hides the command prompt window when started from Windows Explorer.
+- **Watchdog Timer**: If all browser tabs are closed, playp2p automatically shuts down cleanly after 60 seconds of inactivity (deferred if a game tunnel is active).
+- **Turn Off**: Use the `TURN OFF` button in the header or tray menu to stop this instance or kill all lingering background instances.
+
 ---
 
 ## 2. Terminal UI (TUI)

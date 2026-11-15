@@ -10,10 +10,12 @@ import (
 
 // WSHub manages active WebSocket clients for real-time dashboard telemetry and log streaming.
 type WSHub struct {
-	clients  map[*websocket.Conn]bool
-	mu       sync.Mutex
-	upgrader websocket.Upgrader
-	log      *logger.Logger
+	clients      map[*websocket.Conn]bool
+	mu           sync.Mutex
+	upgrader     websocket.Upgrader
+	log          *logger.Logger
+	onConnect    func()
+	onDisconnect func(remainingCount int)
 }
 
 // NewWSHub creates a new WSHub.
@@ -27,11 +29,31 @@ func NewWSHub(l *logger.Logger) *WSHub {
 	}
 }
 
+// SetCallbacks registers lifecycle callbacks for client connections and disconnections.
+func (h *WSHub) SetCallbacks(onConnect func(), onDisconnect func(int)) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.onConnect = onConnect
+	h.onDisconnect = onDisconnect
+}
+
+// ClientCount returns the number of active WebSocket connections.
+func (h *WSHub) ClientCount() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.clients)
+}
+
 // Register adds a new client and streams past log history.
 func (h *WSHub) Register(conn *websocket.Conn) {
 	h.mu.Lock()
 	h.clients[conn] = true
+	cb := h.onConnect
 	h.mu.Unlock()
+
+	if cb != nil {
+		cb()
+	}
 
 	// Pre-fill existing logs to the newly connected GUI client
 	for _, entry := range h.log.Entries() {
@@ -43,8 +65,15 @@ func (h *WSHub) Register(conn *websocket.Conn) {
 func (h *WSHub) Unregister(conn *websocket.Conn) {
 	h.mu.Lock()
 	delete(h.clients, conn)
+	rem := len(h.clients)
+	cb := h.onDisconnect
 	h.mu.Unlock()
+
 	_ = conn.Close()
+
+	if cb != nil {
+		cb(rem)
+	}
 }
 
 // Broadcast sends a JSON message payload to all active GUI clients.

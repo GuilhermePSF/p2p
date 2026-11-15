@@ -19,15 +19,20 @@ var webFS embed.FS
 
 // Server hosts the local web-based Desktop GUI and WebRTC peer orchestrator.
 type Server struct {
-	httpServer  *http.Server
-	listener    net.Listener
-	hub         *WSHub
-	hostPeer    *p2p.HostPeer
-	clientPeer  *p2p.ClientPeer
-	dhtSignaler *dht.RoomSignaler
-	log         *logger.Logger
-	mu          sync.RWMutex
-	actualURL   string
+	httpServer    *http.Server
+	listener      net.Listener
+	hub           *WSHub
+	hostPeer      *p2p.HostPeer
+	clientPeer    *p2p.ClientPeer
+	dhtSignaler   *dht.RoomSignaler
+	log           *logger.Logger
+	mu            sync.RWMutex
+	actualURL     string
+	watchdogTimer *time.Timer
+	watchdogMu    sync.Mutex
+	hasConnected  bool
+	shutdownOnce  sync.Once
+	onShutdown    func()
 }
 
 // NewServer initializes the GUI server.
@@ -35,10 +40,101 @@ func NewServer(l *logger.Logger) *Server {
 	if l == nil {
 		l = logger.DefaultLogger
 	}
-	return &Server{
+	s := &Server{
 		log: l,
 		hub: NewWSHub(l),
 	}
+
+	// Configure WebSocket hub callbacks to manage the inactivity watchdog
+	s.hub.SetCallbacks(s.onClientConnect, s.onClientDisconnect)
+
+	return s
+}
+
+func (s *Server) onClientConnect() {
+	s.watchdogMu.Lock()
+	defer s.watchdogMu.Unlock()
+	s.hasConnected = true
+	if s.watchdogTimer != nil {
+		s.watchdogTimer.Stop()
+		s.watchdogTimer = nil
+		s.log.Info("Browser client connected. Watchdog disarmed.")
+	}
+}
+
+func (s *Server) onClientDisconnect(remainingCount int) {
+	if remainingCount == 0 {
+		s.watchdogMu.Lock()
+		defer s.watchdogMu.Unlock()
+		if s.hasConnected {
+			if s.watchdogTimer != nil {
+				s.watchdogTimer.Stop()
+			}
+			s.log.Info("All browser clients disconnected. Watchdog armed (60s)...")
+			s.watchdogTimer = time.AfterFunc(60*time.Second, s.onWatchdogTimeout)
+		}
+	}
+}
+
+func (s *Server) onWatchdogTimeout() {
+	s.watchdogMu.Lock()
+	if s.hub.ClientCount() > 0 {
+		s.watchdogMu.Unlock()
+		return
+	}
+	if s.IsTunnelActive() {
+		s.log.Info("Watchdog: active tunnel connection in progress, deferring shutdown for 60s...")
+		s.watchdogTimer = time.AfterFunc(60*time.Second, s.onWatchdogTimeout)
+		s.watchdogMu.Unlock()
+		return
+	}
+	s.watchdogMu.Unlock()
+
+	s.log.Info("Watchdog: 60s without browser connection. Shutting down PlayP2P...")
+	s.TriggerShutdown(false)
+}
+
+// IsTunnelActive checks if there are any live peer connections or active data tunnels.
+func (s *Server) IsTunnelActive() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.hostPeer != nil && s.hostPeer.Stats().Snapshot().ActiveConns > 0 {
+		return true
+	}
+	if s.clientPeer != nil {
+		snap := s.clientPeer.Stats().Snapshot()
+		if snap.ActiveConns > 0 || snap.Status == "connected" {
+			return true
+		}
+	}
+	return false
+}
+
+// SetShutdownCallback registers a callback to execute upon server shutdown.
+func (s *Server) SetShutdownCallback(fn func()) {
+	s.mu.Lock()
+	s.onShutdown = fn
+	s.mu.Unlock()
+}
+
+// TriggerShutdown initiates a clean server shutdown and optionally terminates other instances.
+func (s *Server) TriggerShutdown(killAll bool) {
+	s.shutdownOnce.Do(func() {
+		go func() {
+			time.Sleep(250 * time.Millisecond) // Let HTTP response flush
+			if killAll {
+				s.log.Info("Terminating all other playp2p instances...")
+				KillOtherInstances()
+			}
+			s.Stop()
+			s.mu.RLock()
+			cb := s.onShutdown
+			s.mu.RUnlock()
+			if cb != nil {
+				cb()
+			}
+		}()
+	})
 }
 
 // Handler returns the HTTP handler with all GUI and API routes mounted.
@@ -52,6 +148,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/join/init", s.handleJoinInit)
 	mux.HandleFunc("/api/dht/host", s.handleDHTHost)
 	mux.HandleFunc("/api/dht/join", s.handleDHTJoin)
+	mux.HandleFunc("/api/shutdown", s.handleShutdown)
 	return mux
 }
 
@@ -92,6 +189,20 @@ func (s *Server) Start(port int) (string, error) {
 	go func() {
 		_ = s.httpServer.Serve(ln)
 	}()
+
+	// Arm startup watchdog: if no browser connects within 2 minutes of launching, shut down
+	s.watchdogMu.Lock()
+	s.watchdogTimer = time.AfterFunc(2*time.Minute, func() {
+		s.watchdogMu.Lock()
+		if !s.hasConnected && s.hub.ClientCount() == 0 {
+			s.watchdogMu.Unlock()
+			s.log.Info("Watchdog: initial startup timeout without browser connection. Shutting down...")
+			s.TriggerShutdown(false)
+			return
+		}
+		s.watchdogMu.Unlock()
+	})
+	s.watchdogMu.Unlock()
 
 	s.log.Info("GUI Desktop Web Server active on %s", s.actualURL)
 	return s.actualURL, nil
@@ -152,6 +263,13 @@ func (s *Server) getDHTSignalerLocked() (*dht.RoomSignaler, error) {
 
 // Stop gracefully shuts down active peers and the HTTP server.
 func (s *Server) Stop() {
+	s.watchdogMu.Lock()
+	if s.watchdogTimer != nil {
+		s.watchdogTimer.Stop()
+		s.watchdogTimer = nil
+	}
+	s.watchdogMu.Unlock()
+
 	s.mu.Lock()
 	s.cleanupHostLocked()
 	s.cleanupClientLocked()

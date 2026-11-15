@@ -276,3 +276,19 @@ func (s *Server) handleDHTJoin(w http.ResponseWriter, r *http.Request) {
 		"success": true,
 	})
 }
+
+func (s *Server) handleShutdown(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	all := r.URL.Query().Get("all") == "true"
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"message": "Shutting down PlayP2P...",
+		"all":     all,
+	})
+
+	s.TriggerShutdown(all)
+}

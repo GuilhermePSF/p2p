@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"playp2p/internal/gui"
 	"playp2p/internal/logger"
@@ -129,3 +130,80 @@ func TestGUI_HostAndClientCoexistence(t *testing.T) {
 	// Cleanup
 	s.Stop()
 }
+
+func TestGUI_ShutdownEndpoint(t *testing.T) {
+	s := gui.NewServer(logger.DefaultLogger)
+	handler := s.Handler()
+
+	shutdownCalled := make(chan bool, 1)
+	s.SetShutdownCallback(func() {
+		shutdownCalled <- true
+	})
+
+	req := httptest.NewRequest("POST", "/api/shutdown", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d", rec.Code)
+	}
+
+	var res map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatalf("invalid json response: %v", err)
+	}
+	if res["ok"] != true {
+		t.Fatalf("expected ok=true, got %v", res["ok"])
+	}
+
+	// Verify shutdown callback is triggered
+	select {
+	case <-shutdownCalled:
+		// success
+	case <-time.After(2 * time.Second):
+		t.Fatalf("shutdown callback was not called within timeout")
+	}
+}
+
+func TestGUI_ShutdownAllEndpoint(t *testing.T) {
+	s := gui.NewServer(logger.DefaultLogger)
+	handler := s.Handler()
+
+	shutdownCalled := make(chan bool, 1)
+	s.SetShutdownCallback(func() {
+		shutdownCalled <- true
+	})
+
+	req := httptest.NewRequest("POST", "/api/shutdown?all=true", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d", rec.Code)
+	}
+
+	var res map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+		t.Fatalf("invalid json response: %v", err)
+	}
+	if res["all"] != true {
+		t.Fatalf("expected all=true, got %v", res["all"])
+	}
+
+	select {
+	case <-shutdownCalled:
+		// success
+	case <-time.After(2 * time.Second):
+		t.Fatalf("shutdown callback was not called within timeout")
+	}
+}
+
+func TestGUI_TunnelActiveInitial(t *testing.T) {
+	s := gui.NewServer(logger.DefaultLogger)
+	defer s.Stop()
+
+	if s.IsTunnelActive() {
+		t.Fatalf("expected IsTunnelActive to be false initially")
+	}
+}
+
