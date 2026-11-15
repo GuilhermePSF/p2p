@@ -102,7 +102,7 @@ Host <- [Applies Answer]  <- "P2P-ANSWER-eNr..." <- Client [Generates Answer]
 ```
 P2P-OFFER- + Base64RawURLEncode( ZlibCompress( JSON(SessionDescription) ) )
 ```
-Standard raw WebRTC descriptions of 2,500+ bytes are compressed down to 250–350 bytes, eliminating line wraps and formatting corruption in messaging applications.
+Standard raw WebRTC descriptions of 2,500+ bytes are compressed down to 250-350 bytes, eliminating line wraps and formatting corruption in messaging applications.
 
 ---
 

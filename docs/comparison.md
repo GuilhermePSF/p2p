@@ -23,7 +23,7 @@ How does `playp2p` compare with existing networking solutions, game mods, and tu
 ## Detailed Breakdown
 
 ### 1. playp2p vs. Essential Mod
-- **Essential Mod** injects code into the Minecraft Java Virtual Machine (JVM) at runtime to attempt P2P matchmaking through their commercial backend. It is closed-source, bundles cosmetics and microtransactions, and modifies game internals—frequently causing crashes with custom modpacks, shaders, and optimization mods (such as Sodium and Iris).
+- **Essential Mod** injects code into the Minecraft Java Virtual Machine (JVM) at runtime to attempt P2P matchmaking through their commercial backend. It is closed-source, bundles cosmetics and microtransactions, and modifies game internals, frequently causing crashes with custom modpacks, shaders, and optimization mods (such as Sodium and Iris).
 - **playp2p** runs as an independent, lightweight OS process outside the game. It does not touch game memory, works with any game or modpack, and cannot break game updates.
 
 ### 2. playp2p vs. e4mc

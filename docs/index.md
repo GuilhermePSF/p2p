@@ -1,6 +1,6 @@
 # playp2p
 
-`playp2p` is a lightweight, decentralized peer-to-peer TCP tunnel bridge written in pure Go. It enables direct network connections between two computers over the internet—bypassing residential NAT firewalls without requiring port forwarding, VPN network adapters, or third-party relay proxies.
+`playp2p` is a lightweight, decentralized peer-to-peer TCP tunnel bridge written in pure Go. It enables direct network connections between two computers over the internet, bypassing residential NAT firewalls without requiring port forwarding, VPN network adapters, or third-party relay proxies.
 
 It is designed primarily for hosting and playing LAN-based multiplayer games (such as Minecraft Java Edition, Terraria, and dedicated game servers) directly with friends.
 
