@@ -1,7 +1,7 @@
 site_name: playp2p
 site_description: High-performance peer-to-peer TCP tunnel bridge over WebRTC DataChannels
 site_author: playp2p contributors
-repo_url: https://github.com/playp2p/playp2p
+repo_url: https://github.com/GuilhermePSF/player2p
 
 theme:
   name: material

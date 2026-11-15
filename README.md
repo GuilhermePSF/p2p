@@ -45,7 +45,7 @@ Requires Go 1.23+ with CGO disabled:
 
 ```bash
 # Clone the repository
-git clone https://github.com/your-username/playp2p.git
+git clone https://github.com/GuilhermePSF/player2p.git
 cd playp2p
 
 # Build binary for Linux / macOS
