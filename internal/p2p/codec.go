@@ -126,9 +126,14 @@ func (c *TokenCodec) Decode(token string) (*webrtc.SessionDescription, error) {
 	}
 	defer zr.Close()
 
-	decompressed, err := io.ReadAll(zr)
+	const maxDecompressedSDP = 64 * 1024 // 64 KB limit to prevent decompression bombs
+	limitedReader := io.LimitReader(zr, maxDecompressedSDP+1)
+	decompressed, err := io.ReadAll(limitedReader)
 	if err != nil {
 		return nil, fmt.Errorf("%w: decompress read error: %v", ErrInvalidToken, err)
+	}
+	if len(decompressed) > maxDecompressedSDP {
+		return nil, fmt.Errorf("%w: payload exceeds maximum allowable SDP size", ErrInvalidToken)
 	}
 
 	var payload SessionPayload

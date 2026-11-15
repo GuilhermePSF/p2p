@@ -197,3 +197,53 @@ func TestDHT_SameMachineTwoNodesRendezvous(t *testing.T) {
 		t.Fatalf("expected answer %s, got %s", answerToken, retrievedAnswer)
 	}
 }
+
+func TestDHT_PathTraversalRejected(t *testing.T) {
+	log := logger.DefaultLogger
+	c, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	s, err := dht.NewCustomSignaler(dht.Config{Conn: c, Logger: log})
+	if err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	defer s.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	maliciousRooms := []string{
+		"../../etc/passwd",
+		"../foo",
+		"ROOM/BAR",
+		"ROOM\\BAZ",
+		"ROOM*CODE",
+		"ROOM;RM -RF",
+		"VERY_LONG_ROOM_CODE_THAT_EXCEEDS_THIRTY_TWO_CHARACTERS_LIMIT_FOR_SAFETY",
+	}
+
+	for _, room := range maliciousRooms {
+		if err := s.PublishOffer(ctx, room, "P2P-OFFER-TEST"); err == nil {
+			t.Fatalf("expected path traversal/invalid room %q to be rejected, got nil error", room)
+		}
+		if _, err := s.GetOffer(ctx, room); err == nil {
+			t.Fatalf("expected get with invalid room %q to be rejected, got nil error", room)
+		}
+	}
+}
+
+func TestDHT_RandomRoomCodeEntropy(t *testing.T) {
+	seen := make(map[string]bool)
+	for i := 0; i < 100; i++ {
+		code := dht.GenerateRandomRoomCode()
+		if len(code) != 9 || code[4] != '-' {
+			t.Fatalf("expected XXXX-XXXX format (length 9), got %q", code)
+		}
+		if seen[code] {
+			t.Fatalf("unexpected collision in 100 generated random codes: %s", code)
+		}
+		seen[code] = true
+	}
+}
+

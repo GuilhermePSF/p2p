@@ -1,6 +1,9 @@
 package p2p_test
 
 import (
+	"bytes"
+	"compress/zlib"
+	"encoding/base64"
 	"strings"
 	"testing"
 
@@ -104,3 +107,26 @@ func TestTokenRealSize(t *testing.T) {
 		t.Errorf("raw compressed bytes %d exceeds 850 bytes", len(compBytes))
 	}
 }
+
+func TestTokenCodec_DecompressionBomb(t *testing.T) {
+	codec := p2p.NewTokenCodec()
+
+	// Generate a 128 KB payload (exceeds 64 KB limit)
+	hugePayload := bytes.Repeat([]byte("A"), 128*1024)
+
+	var buf bytes.Buffer
+	zw := zlib.NewWriter(&buf)
+	_, _ = zw.Write(hugePayload)
+	_ = zw.Close()
+
+	token := p2p.OfferPrefix + base64.RawURLEncoding.EncodeToString(buf.Bytes())
+
+	_, err := codec.Decode(token)
+	if err == nil {
+		t.Fatalf("expected decompression bomb to be rejected, got nil error")
+	}
+	if !strings.Contains(err.Error(), "maximum allowable SDP size") {
+		t.Fatalf("expected size limit error, got: %v", err)
+	}
+}
+

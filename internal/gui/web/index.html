@@ -641,7 +641,20 @@
           const d = document.createElement('div');
           d.className = 'log-line';
           const t = new Date(l.timestamp).toLocaleTimeString();
-          d.innerHTML = `<span class="log-t">${t}</span> <span class="tag-${l.level}">[${l.level}]</span> ${l.message}`;
+
+          const tSpan = document.createElement('span');
+          tSpan.className = 'log-t';
+          tSpan.textContent = t;
+
+          const tagSpan = document.createElement('span');
+          tagSpan.className = 'tag-' + (l.level || 'INFO');
+          tagSpan.textContent = '[' + (l.level || 'INFO') + ']';
+
+          d.appendChild(tSpan);
+          d.appendChild(document.createTextNode(' '));
+          d.appendChild(tagSpan);
+          d.appendChild(document.createTextNode(' ' + (l.message || '')));
+
           box.appendChild(d);
           box.scrollTop = box.scrollHeight;
         } else if (msg.type === 'stats') {

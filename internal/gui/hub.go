@@ -1,7 +1,6 @@
 package gui
 
 import (
-	"net/http"
 	"sync"
 
 	"github.com/gorilla/websocket"
@@ -24,7 +23,7 @@ func NewWSHub(l *logger.Logger) *WSHub {
 		clients: make(map[*websocket.Conn]bool),
 		log:     l,
 		upgrader: websocket.Upgrader{
-			CheckOrigin: func(r *http.Request) bool { return true },
+			CheckOrigin: LoopbackCheckOrigin,
 		},
 	}
 }

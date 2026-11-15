@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	mathrand "math/rand"
 	"net"
 	"os"
 	"path/filepath"
@@ -143,22 +142,54 @@ func NewCustomSignaler(cfg Config) (*RoomSignaler, error) {
 	}, nil
 }
 
+// sanitizeRoomCode validates and sanitizes human-readable room codes,
+// strictly enforcing an alphanumeric character set to prevent path traversal.
+func sanitizeRoomCode(roomCode string) (string, error) {
+	clean := strings.ToUpper(strings.TrimSpace(roomCode))
+	if clean == "" {
+		return "", ErrRoomEmpty
+	}
+	if len(clean) > 32 {
+		return "", errors.New("room code too long (max 32 characters)")
+	}
+	for _, c := range clean {
+		if !((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+			return "", errors.New("invalid character in room code (only A-Z, 0-9, -, _ allowed)")
+		}
+	}
+	base := filepath.Base(clean)
+	if base == "." || base == "/" || base == "\\" || base != clean {
+		return "", errors.New("invalid room code path structure")
+	}
+	return clean, nil
+}
+
 // Local filesystem rendezvous helpers for instant same-PC discovery without relying on internet DHT routing
 func rendezvousDir() string {
+	uid := os.Getuid()
+	if uid >= 0 {
+		return filepath.Join(os.TempDir(), fmt.Sprintf("playp2p_rendezvous_%d", uid))
+	}
 	return filepath.Join(os.TempDir(), "playp2p_rendezvous")
 }
 
 func writeLocalRendezvous(roomCode, itemType, token string) {
+	clean, err := sanitizeRoomCode(roomCode)
+	if err != nil {
+		return
+	}
 	dir := rendezvousDir()
 	_ = os.MkdirAll(dir, 0700)
-	clean := strings.ToUpper(strings.TrimSpace(roomCode))
 	filename := filepath.Join(dir, fmt.Sprintf("%s.%s", clean, itemType))
 	_ = os.WriteFile(filename, []byte(token), 0600)
 }
 
 func readLocalRendezvous(roomCode, itemType string) string {
+	clean, err := sanitizeRoomCode(roomCode)
+	if err != nil {
+		return ""
+	}
 	dir := rendezvousDir()
-	clean := strings.ToUpper(strings.TrimSpace(roomCode))
 	filename := filepath.Join(dir, fmt.Sprintf("%s.%s", clean, itemType))
 	data, err := os.ReadFile(filename)
 	if err != nil {
@@ -173,8 +204,11 @@ func readLocalRendezvous(roomCode, itemType string) string {
 }
 
 func cleanLocalRendezvous(roomCode string) {
+	clean, err := sanitizeRoomCode(roomCode)
+	if err != nil {
+		return
+	}
 	dir := rendezvousDir()
-	clean := strings.ToUpper(strings.TrimSpace(roomCode))
 	_ = os.Remove(filepath.Join(dir, fmt.Sprintf("%s.offer", clean)))
 	_ = os.Remove(filepath.Join(dir, fmt.Sprintf("%s.answer", clean)))
 }
@@ -259,9 +293,9 @@ func UnpackDHTToken(roomCode string, data []byte) (string, error) {
 
 // PublishOffer announces the Host's compressed offer token on the DHT under the room code.
 func (r *RoomSignaler) PublishOffer(ctx context.Context, roomCode, offerToken string) error {
-	clean := strings.ToUpper(strings.TrimSpace(roomCode))
-	if clean == "" {
-		return ErrRoomEmpty
+	clean, err := sanitizeRoomCode(roomCode)
+	if err != nil {
+		return err
 	}
 
 	// 1. Store in local in-memory cache for same-process/same-instance instant resolution
@@ -337,9 +371,9 @@ func (r *RoomSignaler) cleanupRoom(clean string) {
 
 // WaitForAnswer continuously polls the DHT for the Player's answer token under the room code.
 func (r *RoomSignaler) WaitForAnswer(ctx context.Context, roomCode string) (string, error) {
-	clean := strings.ToUpper(strings.TrimSpace(roomCode))
-	if clean == "" {
-		return "", ErrRoomEmpty
+	clean, err := sanitizeRoomCode(roomCode)
+	if err != nil {
+		return "", err
 	}
 
 	// 1. Check in-memory cache
@@ -410,9 +444,9 @@ func (r *RoomSignaler) WaitForAnswer(ctx context.Context, roomCode string) (stri
 
 // GetOffer queries the DHT for the Host's offer token under the specified room code.
 func (r *RoomSignaler) GetOffer(ctx context.Context, roomCode string) (string, error) {
-	clean := strings.ToUpper(strings.TrimSpace(roomCode))
-	if clean == "" {
-		return "", ErrRoomEmpty
+	clean, err := sanitizeRoomCode(roomCode)
+	if err != nil {
+		return "", err
 	}
 
 	// 1. Check in-memory cache (instant resolution for same-instance)
@@ -481,9 +515,9 @@ func (r *RoomSignaler) GetOffer(ctx context.Context, roomCode string) (string, e
 
 // PublishAnswer publishes the Player's answer token on the DHT under the room code.
 func (r *RoomSignaler) PublishAnswer(ctx context.Context, roomCode, answerToken string) error {
-	clean := strings.ToUpper(strings.TrimSpace(roomCode))
-	if clean == "" {
-		return ErrRoomEmpty
+	clean, err := sanitizeRoomCode(roomCode)
+	if err != nil {
+		return err
 	}
 
 	// 1. Store in memory and notify local waiter if any
@@ -562,11 +596,17 @@ func (r *RoomSignaler) Close() error {
 	return nil
 }
 
-// GenerateRandomRoomCode generates a clean, readable room code like LAVA-4291 or MINE-8910.
+// GenerateRandomRoomCode generates a cryptographically random, collision-resistant room code.
+// Uses Crockford Base32 characters (excluding confusing 0/O, 1/I) for >1 trillion combinations.
 func GenerateRandomRoomCode() string {
-	nouns := []string{"LAVA", "IRON", "GOLD", "RED", "BLUE", "CAVE", "MINE", "BASE", "NODE", "PORT", "CRAFT", "ZONE"}
-	r := mathrand.New(mathrand.NewSource(time.Now().UnixNano()))
-	n := r.Intn(9000) + 1000
-	noun := nouns[r.Intn(len(nouns))]
-	return fmt.Sprintf("%s-%04d", noun, n)
+	const charset = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+	b := make([]byte, 8)
+	if _, err := io.ReadFull(rand.Reader, b); err != nil {
+		// Fallback if system entropy read fails
+		return fmt.Sprintf("ROOM-%04d", time.Now().UnixNano()%10000)
+	}
+	for i := range b {
+		b[i] = charset[b[i]%byte(len(charset))]
+	}
+	return fmt.Sprintf("%s-%s", string(b[:4]), string(b[4:]))
 }

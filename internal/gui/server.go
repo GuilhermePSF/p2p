@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -137,6 +138,27 @@ func (s *Server) TriggerShutdown(killAll bool) {
 	})
 }
 
+func (s *Server) securityMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 1. DNS Rebinding Protection: Verify Host header matches loopback
+		if r.Host != "" && !IsLoopbackHost(r.Host) {
+			writeJSONError(w, "Forbidden: Invalid Host header (DNS rebinding protection)", http.StatusForbidden)
+			return
+		}
+
+		// 2. Cross-Origin Protection: Block untrusted browser origins on API and WebSocket endpoints
+		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/ws" {
+			origin := r.Header.Get("Origin")
+			if !IsLoopbackOrigin(origin) {
+				writeJSONError(w, "Forbidden: Cross-Origin request denied", http.StatusForbidden)
+				return
+			}
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
+
 // Handler returns the HTTP handler with all GUI and API routes mounted.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -149,7 +171,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/dht/host", s.handleDHTHost)
 	mux.HandleFunc("/api/dht/join", s.handleDHTJoin)
 	mux.HandleFunc("/api/shutdown", s.handleShutdown)
-	return mux
+	return s.securityMiddleware(mux)
 }
 
 // HostPeer returns the currently active HostPeer, if any.

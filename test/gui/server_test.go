@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -14,13 +15,19 @@ import (
 	"playp2p/internal/logger"
 )
 
+func newLoopbackRequest(method, target string, body io.Reader) *http.Request {
+	req := httptest.NewRequest(method, target, body)
+	req.Host = "127.0.0.1:38241"
+	return req
+}
+
 func TestGUI_JSONErrorResponses(t *testing.T) {
 	s := gui.NewServer(logger.DefaultLogger)
 	handler := s.Handler()
 
 	// Test 1: handleHostAnswer without hostPeer initialized
 	body := bytes.NewBufferString(`{"token":"P2P-ANSWER-XYZ"}`)
-	req := httptest.NewRequest("POST", "/api/host/answer", body)
+	req := newLoopbackRequest("POST", "/api/host/answer", body)
 	rec := httptest.NewRecorder()
 
 	handler.ServeHTTP(rec, req)
@@ -42,7 +49,7 @@ func TestGUI_JSONErrorResponses(t *testing.T) {
 
 	// Test 2: handleHostAnswer with empty token
 	body = bytes.NewBufferString(`{"token":""}`)
-	req = httptest.NewRequest("POST", "/api/host/answer", body)
+	req = newLoopbackRequest("POST", "/api/host/answer", body)
 	rec = httptest.NewRecorder()
 
 	handler.ServeHTTP(rec, req)
@@ -55,7 +62,7 @@ func TestGUI_JSONErrorResponses(t *testing.T) {
 
 	// Test 3: handleJoinInit with empty token
 	body = bytes.NewBufferString(`{"token":"","port":25565}`)
-	req = httptest.NewRequest("POST", "/api/join/init", body)
+	req = newLoopbackRequest("POST", "/api/join/init", body)
 	rec = httptest.NewRecorder()
 
 	handler.ServeHTTP(rec, req)
@@ -73,7 +80,7 @@ func TestGUI_HostAndClientCoexistence(t *testing.T) {
 
 	// Initialize Host
 	body := bytes.NewBufferString(`{"port":25565}`)
-	req := httptest.NewRequest("POST", "/api/host/init", body)
+	req := newLoopbackRequest("POST", "/api/host/init", body)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 
@@ -96,7 +103,7 @@ func TestGUI_HostAndClientCoexistence(t *testing.T) {
 
 	// Now initialize Client with that offer on the same server instance
 	joinBody := bytes.NewBufferString(fmt.Sprintf(`{"port":%d,"token":"%s"}`, freePort, offerToken))
-	joinReq := httptest.NewRequest("POST", "/api/join/init", joinBody)
+	joinReq := newLoopbackRequest("POST", "/api/join/init", joinBody)
 	joinRec := httptest.NewRecorder()
 	handler.ServeHTTP(joinRec, joinReq)
 
@@ -119,7 +126,7 @@ func TestGUI_HostAndClientCoexistence(t *testing.T) {
 
 	// Apply answer token to Host
 	ansBody := bytes.NewBufferString(`{"token":"` + answerToken + `"}`)
-	ansReq := httptest.NewRequest("POST", "/api/host/answer", ansBody)
+	ansReq := newLoopbackRequest("POST", "/api/host/answer", ansBody)
 	ansRec := httptest.NewRecorder()
 	handler.ServeHTTP(ansRec, ansReq)
 
@@ -140,7 +147,7 @@ func TestGUI_ShutdownEndpoint(t *testing.T) {
 		shutdownCalled <- true
 	})
 
-	req := httptest.NewRequest("POST", "/api/shutdown", nil)
+	req := newLoopbackRequest("POST", "/api/shutdown", nil)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 
@@ -174,7 +181,7 @@ func TestGUI_ShutdownAllEndpoint(t *testing.T) {
 		shutdownCalled <- true
 	})
 
-	req := httptest.NewRequest("POST", "/api/shutdown?all=true", nil)
+	req := newLoopbackRequest("POST", "/api/shutdown?all=true", nil)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 
@@ -207,3 +214,33 @@ func TestGUI_TunnelActiveInitial(t *testing.T) {
 	}
 }
 
+func TestGUI_SecurityMiddleware_DNSRebinding(t *testing.T) {
+	s := gui.NewServer(logger.DefaultLogger)
+	handler := s.Handler()
+
+	// External Host header should be blocked
+	req := httptest.NewRequest("POST", "/api/stats", nil)
+	req.Host = "evil.attacker.com:38241"
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden for external Host, got %d", rec.Code)
+	}
+}
+
+func TestGUI_SecurityMiddleware_CrossOrigin(t *testing.T) {
+	s := gui.NewServer(logger.DefaultLogger)
+	handler := s.Handler()
+
+	// Cross-origin Origin header should be blocked
+	req := httptest.NewRequest("POST", "/api/stats", nil)
+	req.Host = "127.0.0.1:38241"
+	req.Header.Set("Origin", "https://malicious-website.com")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden for cross-origin Origin, got %d", rec.Code)
+	}
+}

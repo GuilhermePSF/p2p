@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gorilla/websocket"
 	"playp2p/internal/dht"
 	"playp2p/internal/p2p"
 )
@@ -34,8 +33,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
-	upgrader := websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }}
-	conn, err := upgrader.Upgrade(w, r, nil)
+	conn, err := s.hub.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
@@ -71,7 +69,7 @@ func (s *Server) handleHostInit(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Port int `json:"port"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Port <= 0 {
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Port <= 0 || req.Port > 65535 {
 		req.Port = 25565
 	}
 
@@ -129,7 +127,7 @@ func (s *Server) handleJoinInit(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, "Host invite token is required", http.StatusBadRequest)
 		return
 	}
-	if req.Port <= 0 {
+	if req.Port <= 0 || req.Port > 65535 {
 		req.Port = 25565
 	}
 
@@ -153,6 +151,18 @@ func (s *Server) handleJoinInit(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"token": answerToken})
 }
 
+func isValidRoomCode(room string) bool {
+	if len(room) == 0 || len(room) > 32 {
+		return false
+	}
+	for _, c := range room {
+		if !((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Server) handleDHTHost(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Port int    `json:"port"`
@@ -161,11 +171,16 @@ func (s *Server) handleDHTHost(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		req.Port = 25565
 	}
-	if req.Port <= 0 {
+	if req.Port <= 0 || req.Port > 65535 {
 		req.Port = 25565
 	}
 	room := strings.ToUpper(strings.TrimSpace(req.Room))
-	if room == "" {
+	if room != "" {
+		if !isValidRoomCode(room) {
+			writeJSONError(w, "Invalid room code format (must be alphanumeric, hyphens, or underscores)", http.StatusBadRequest)
+			return
+		}
+	} else {
 		room = dht.GenerateRandomRoomCode()
 	}
 
@@ -226,10 +241,14 @@ func (s *Server) handleDHTJoin(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, "Room code parameter is required", http.StatusBadRequest)
 		return
 	}
-	if req.Port <= 0 {
+	if req.Port <= 0 || req.Port > 65535 {
 		req.Port = 25565
 	}
 	room := strings.ToUpper(strings.TrimSpace(req.Room))
+	if !isValidRoomCode(room) {
+		writeJSONError(w, "Invalid room code format (must be alphanumeric, hyphens, or underscores)", http.StatusBadRequest)
+		return
+	}
 
 	s.mu.Lock()
 	s.cleanupClientLocked()
