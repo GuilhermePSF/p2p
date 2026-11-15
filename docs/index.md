@@ -1,48 +1,32 @@
-# ⚡ PlayP2P Documentation
+# playp2p
 
-Bem-vindo à documentação oficial do **PlayP2P** — uma ponte de túnel ponto a ponto (P2P) de altíssimo desempenho desenvolvida em **Go puro** com **Pion WebRTC v4**.
+`playp2p` is a lightweight, decentralized peer-to-peer TCP tunnel bridge written in pure Go. It enables direct network connections between two computers over the internet—bypassing residential NAT firewalls without requiring port forwarding, VPN network adapters, or third-party relay proxies.
 
-O PlayP2P foi projetado para permitir que amigos joguem jogos multiplayer baseados em TCP (como **Minecraft Java Edition**, **Terraria**, **Palworld** e servidores dedicados) juntos pela internet **sem precisar de servidores centrais, sem serviços de túnel pagos e sem privilégios de administrador**.
-
----
-
-## 🎯 Por que o PlayP2P existe?
-
-Jogar jogos com servidores locais (como a função *"Abrir para LAN"* do Minecraft) com amigos pela internet sempre foi um problema:
-
-1. **Port Forwarding tradicional:** Exige entrar no roteador de casa e abrir portas. É inseguro, complexo e **não funciona se sua operadora usar CGNAT** (Carrier-Grade NAT).
-2. **Serviços de túnel tradicionais (ngrok / playit.gg):**
-    * O tráfego faz um desvio gigante até servidores de terceiros na nuvem, aumentando o ping em 60ms ~ 150ms.
-    * Impõem limites rígidos de banda e conexões simultâneas nas contas gratuitas.
-3. **Mods proprietários (como Essential Mod):**
-    * São de código fechado, embutem cosméticos, moedas virtuais e telemetria.
-    * São exclusivos do Minecraft e quebram frequentemente com atualizações do jogo ou conflitos de mods.
-4. **VPNs Mesh (Tailscale / ZeroTier):**
-    * Exigem criação de contas, instalação de adaptadores virtuais de rede no sistema operacional e permissões de Administrador (`sudo`/root).
-
-O **PlayP2P resolve todos esses problemas** ao conectar os dois computadores **diretamente um ao outro (P2P)** usando tecnologia WebRTC, rodando como um executável portátil leve que não requer instalação.
+It is designed primarily for hosting and playing LAN-based multiplayer games (such as Minecraft Java Edition, Terraria, and dedicated game servers) directly with friends.
 
 ---
 
-## 🌟 Principais Recursos
+## Core Principles
 
-* **Túnel Direto via UDP Hole Punching:** Dados trafegam pelo menor caminho físico entre os dois jogadores, entregando a **menor latência (ping) possível**.
-* **Zero Servidores Centrais:** Utiliza servidores STUN públicos e neutros (Google / Cloudflare) exclusivamente para autodescoberta de IP público. Nenhum dado do seu jogo passa por terceiros.
-* **Máxima Performance Gamer:**
-    * **`TCP_NODELAY` ativado:** Remove o buffer do algoritmo de Nagle, enviando pacotes instantaneamente sem atraso artificial de 40–200ms.
-    * **Zero Alocações de Heap (`sync.Pool`):** Reutiliza buffers de memória de 32 KB, mantendo o Garbage Collector do Go abaixo de 0.05 ms.
-    * **Multiplexação por DataChannels:** Suporta múltiplas conexões simultâneas (consulta de ping da lista de servidores + login de jogadores) sem bloqueio de fila.
-* **Tokens Compactos de Convite:** O SDP do WebRTC é comprimido com `zlib` em uma string curta URL-safe (`P2P-OFFER-...` e `P2P-ANSWER-...`), facilitando o envio no Discord ou WhatsApp.
-* **Três Modos de Uso Flexíveis:**
-    1. **Desktop GUI Window (Padrão):** Interface gráfica moderna dark-mode que abre como janela nativa.
-    2. **Terminal UI (`--tui`):** Interface completa em terminal construída com Charm Bubbletea.
-    3. **Headless CLI (`--headless`):** Modo para automação em servidores dedicados Linux.
+- **Direct Peer-to-Peer Data Path**: Game traffic flows exclusively over direct peer-to-peer UDP connections established via WebRTC hole punching. No game packets ever transit through an intermediary proxy or cloud relay.
+- **Decentralized Signaling**: Initial connection rendezvous operates over the global BitTorrent Mainline DHT (BEP 44). Sessions are identified by short 6-character room codes (e.g. `MINE-42`) and encrypted end-to-end with AES-256-GCM.
+- **Air-Gapped Fallback**: An offline manual token mode (`P2P-OFFER-...` / `P2P-ANSWER-...`) is available when DHT access is restricted or when operating on completely private networks.
+- **Zero Kernel Drivers or Root Permissions**: Operates entirely in user space as a portable static binary. No TUN/TAP virtual network devices or administrative privileges are needed.
+- **Low Latency Pipeline**: Disables Nagle's algorithm (`TCP_NODELAY`), pools buffers using Go `sync.Pool`, and dynamically multiplexes TCP connections over WebRTC DataChannels.
 
 ---
 
-## 🚀 Próximos Passos
+## Documentation Structure
 
-* [Como Funciona a Arquitetura P2P](architecture.md)
-* [Engenharia de Performance e Latência](performance.md)
-* [Comparativo com Outras Soluções](comparison.md)
-* [Guia de Início Rápido](guides/quickstart.md)
+This documentation is organized into two primary tracks:
+
+1. **For Everyday Players**:
+   - [Player Guide](guides/player-guide.md): Step-by-step instructions for non-technical users to host or join a game in under two minutes.
+   - [Interface Reference](guides/interfaces.md): Detailed usage guides for the Web GUI, Interactive Terminal UI (TUI), and Headless CLI.
+
+2. **For Engineers & Network Administrators**:
+   - [Signaling Modes](signaling-modes.md): In-depth breakdown of BitTorrent DHT rendezvous vs. Manual Token exchange and cryptographic security guarantees.
+   - [Network Architecture](architecture.md): Deep dive into STUN NAT discovery, UDP hole punching, DataChannel framing, and multiplexing.
+   - [Performance & Benchmarks](performance.md): Latency analysis, buffer pooling, and memory footprint benchmarks.
+   - [Technical Comparison](comparison.md): Architectural comparison against solutions like ngrok, playit.gg, Essential Mod, e4mc, and Tailscale.
+   - [Troubleshooting](troubleshooting.md): Diagnosis of Symmetric NAT restrictions, firewall rules, and loopback connectivity issues.
