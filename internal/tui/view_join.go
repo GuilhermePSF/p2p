@@ -15,9 +15,7 @@ import (
 
 func generateJoinAnswerCmd(cp *p2p.ClientPeer) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		token, err := cp.Init(ctx)
+		token, err := cp.Init(context.Background())
 		return JoinAnswerReadyMsg{Token: token, Err: err}
 	}
 }
@@ -29,7 +27,7 @@ func startDHTJoinCmd(getSignaler func() (*dht.RoomSignaler, error), l *logger.Lo
 			return DHTJoinDoneMsg{Err: fmt.Errorf("dht init: %w", err)}
 		}
 
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 
 		offerToken, err := signaler.GetOffer(ctx, room)
@@ -43,12 +41,12 @@ func startDHTJoinCmd(getSignaler func() (*dht.RoomSignaler, error), l *logger.Lo
 			Logger:     l,
 		})
 
-		ansToken, err := cp.Init(ctx)
+		ansToken, err := cp.Init(context.Background())
 		if err != nil {
 			return DHTJoinDoneMsg{Err: fmt.Errorf("client init: %w", err)}
 		}
 
-		if err := signaler.PublishAnswer(ctx, room, ansToken); err != nil {
+		if err := signaler.PublishAnswer(context.Background(), room, ansToken); err != nil {
 			l.Warn("Failed to announce answer to DHT: %v", err)
 		}
 

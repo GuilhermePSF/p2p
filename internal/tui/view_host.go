@@ -15,9 +15,7 @@ import (
 
 func generateHostOfferCmd(hp *p2p.HostPeer) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		token, err := hp.Init(ctx)
+		token, err := hp.Init(context.Background())
 		return HostOfferReadyMsg{Token: token, Err: err}
 	}
 }
@@ -31,10 +29,7 @@ func connectHostAnswerCmd(hp *p2p.HostPeer, answer string) tea.Cmd {
 
 func startDHTHostOfferCmd(hp *p2p.HostPeer, getSignaler func() (*dht.RoomSignaler, error), room string) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-		defer cancel()
-
-		token, err := hp.Init(ctx)
+		token, err := hp.Init(context.Background())
 		if err != nil {
 			return DHTHostOfferReadyMsg{Err: fmt.Errorf("host init: %w", err)}
 		}
@@ -44,7 +39,7 @@ func startDHTHostOfferCmd(hp *p2p.HostPeer, getSignaler func() (*dht.RoomSignale
 			return DHTHostOfferReadyMsg{Err: fmt.Errorf("dht init: %w", err)}
 		}
 
-		if err := signaler.PublishOffer(ctx, room, token); err != nil {
+		if err := signaler.PublishOffer(context.Background(), room, token); err != nil {
 			return DHTHostOfferReadyMsg{Err: fmt.Errorf("publish offer to dht: %w", err)}
 		}
 

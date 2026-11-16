@@ -97,10 +97,10 @@ func runHost(ctx context.Context, opts Options, log *logger.Logger) {
 			return
 		}
 		if err := hp.ConnectRemoteAnswer(ans); err != nil {
-			fmt.Fprintf(os.Stderr, "Failed to connect answer from DHT: %v\n", err)
-			os.Exit(1)
+			fmt.Fprintf(os.Stderr, "Notice applying answer: %v\n", err)
+		} else {
+			fmt.Println("[OK] Player joined! P2P tunnel established.")
 		}
-		fmt.Println("[OK] Player joined! P2P tunnel established.")
 		printHeadlessLoop(ctx, hp.Stats())
 		return
 	}

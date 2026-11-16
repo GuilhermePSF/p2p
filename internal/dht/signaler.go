@@ -323,8 +323,8 @@ func (r *RoomSignaler) PublishOffer(ctx context.Context, roomCode, offerToken st
 		return fmt.Errorf("pack offer token: %w", err)
 	}
 
-	putDHT := func() {
-		_, err := getput.Put(ctx, target, r.server, salt, func(seq int64) bep44.Put {
+	putDHT := func(pCtx context.Context) {
+		_, err := getput.Put(pCtx, target, r.server, salt, func(seq int64) bep44.Put {
 			item, err := bep44.NewItem(payload, salt, seq+1, 0, privKey)
 			if err != nil {
 				r.log.Error("Failed to build BEP44 offer item: %v", err)
@@ -339,7 +339,7 @@ func (r *RoomSignaler) PublishOffer(ctx context.Context, roomCode, offerToken st
 		}
 	}
 
-	putDHT()
+	putDHT(ctx)
 
 	// 4. Background re-announcer: keeps refreshing offer on DHT as node table grows
 	go func() {
@@ -350,7 +350,9 @@ func (r *RoomSignaler) PublishOffer(ctx context.Context, roomCode, offerToken st
 			case <-stopChan:
 				return
 			case <-ticker.C:
-				putDHT()
+				pCtx, pCancel := context.WithTimeout(context.Background(), 15*time.Second)
+				putDHT(pCtx)
+				pCancel()
 			}
 		}
 	}()
@@ -628,8 +630,8 @@ func (r *RoomSignaler) PublishAnswer(ctx context.Context, roomCode, answerToken 
 		return fmt.Errorf("pack answer token: %w", err)
 	}
 
-	putDHT := func() {
-		_, err := getput.Put(ctx, target, r.server, salt, func(seq int64) bep44.Put {
+	putDHT := func(pCtx context.Context) {
+		_, err := getput.Put(pCtx, target, r.server, salt, func(seq int64) bep44.Put {
 			item, err := bep44.NewItem(payload, salt, seq+1, 0, privKey)
 			if err != nil {
 				r.log.Error("Failed to build BEP44 answer item: %v", err)
@@ -644,7 +646,7 @@ func (r *RoomSignaler) PublishAnswer(ctx context.Context, roomCode, answerToken 
 		}
 	}
 
-	putDHT()
+	putDHT(ctx)
 
 	// 4. Background re-announcer: keeps refreshing answer on DHT as node table grows
 	go func() {
@@ -658,7 +660,9 @@ func (r *RoomSignaler) PublishAnswer(ctx context.Context, roomCode, answerToken 
 			case <-maxLifetime:
 				return
 			case <-ticker.C:
-				putDHT()
+				pCtx, pCancel := context.WithTimeout(context.Background(), 15*time.Second)
+				putDHT(pCtx)
+				pCancel()
 			}
 		}
 	}()

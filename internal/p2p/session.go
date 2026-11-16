@@ -56,7 +56,7 @@ func NewSession(ctx context.Context, log *logger.Logger) (*Session, error) {
 		return nil, fmt.Errorf("create peer connection: %w", err)
 	}
 
-	subCtx, cancel := context.WithCancel(ctx)
+	subCtx, cancel := context.WithCancel(context.Background())
 	return &Session{
 		pc:     pc,
 		log:    log,
@@ -136,6 +136,11 @@ func (s *Session) ApplyRemoteAnswer(answer webrtc.SessionDescription) error {
 
 	if s.closed {
 		return ErrPeerClosed
+	}
+
+	if s.pc.RemoteDescription() != nil {
+		s.log.Info("Remote answer already applied. Hole punching in progress...")
+		return nil
 	}
 
 	if err := s.pc.SetRemoteDescription(answer); err != nil {
