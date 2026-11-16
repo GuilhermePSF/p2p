@@ -122,6 +122,9 @@ func (h *HostPeer) setupStateMonitoring(session *Session) {
 	session.OnStateChange(func(state webrtc.PeerConnectionState) {
 		h.log.P2P("P2P Connection State: %s", state.String())
 		h.stats.SetStatus(state.String())
+		if state == webrtc.PeerConnectionStateFailed {
+			h.log.Warn("P2P hole punching failed. Check Windows Defender Firewall or router NAT settings.")
+		}
 	})
 }
 

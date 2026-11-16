@@ -100,20 +100,43 @@ func (c *ClientPeer) setupStateMonitoring(session *Session) {
 	session.OnStateChange(func(state webrtc.PeerConnectionState) {
 		c.log.P2P("P2P Connection State: %s", state.String())
 		c.stats.SetStatus(state.String())
+		if state == webrtc.PeerConnectionStateFailed {
+			c.log.Warn("P2P hole punching failed. Check firewall or router NAT settings.")
+		}
 	})
 }
 
 // startLoopbackListener opens the local TCP port that the local game client connects to.
+// If the preferred port is occupied, it attempts subsequent fallback ports.
 func (c *ClientPeer) startLoopbackListener() error {
-	addr := fmt.Sprintf("127.0.0.1:%d", c.cfg.LocalPort)
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		return fmt.Errorf("bind local loopback %s: %w", addr, err)
-	}
-	c.listener = ln
+	preferredPort := c.cfg.LocalPort
+	var ln net.Listener
+	var err error
 
-	c.log.Info("Local loopback listener ready on %s", addr)
-	c.log.Info("Point your game client to %s", addr)
+	for port := preferredPort; port < preferredPort+10; port++ {
+		addr := fmt.Sprintf("127.0.0.1:%d", port)
+		ln, err = net.Listen("tcp", addr)
+		if err == nil {
+			if port != preferredPort {
+				c.log.Warn("Preferred local port %d was occupied, bound to fallback port %d", preferredPort, port)
+			}
+			c.cfg.LocalPort = port
+			break
+		}
+	}
+
+	if ln == nil {
+		ln, err = net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return fmt.Errorf("bind local loopback: %w", err)
+		}
+		c.cfg.LocalPort = ln.Addr().(*net.TCPAddr).Port
+		c.log.Warn("Bound to dynamic local port %d", c.cfg.LocalPort)
+	}
+
+	c.listener = ln
+	c.log.Info("Local loopback listener ready on 127.0.0.1:%d", c.cfg.LocalPort)
+	c.log.Info("Point your game client to 127.0.0.1:%d", c.cfg.LocalPort)
 
 	go c.acceptLoop(ln)
 	return nil
@@ -173,6 +196,13 @@ func (c *ClientPeer) handleGameConnection(tcpConn net.Conn) {
 // Stats returns the active statistics tracker.
 func (c *ClientPeer) Stats() *StatsTracker {
 	return c.stats
+}
+
+// BoundPort returns the actual local loopback TCP port bound by the listener.
+func (c *ClientPeer) BoundPort() int {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.cfg.LocalPort
 }
 
 // AnswerToken returns the generated answer token.

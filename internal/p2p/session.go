@@ -15,8 +15,8 @@ import (
 var DefaultSTUNServers = []webrtc.ICEServer{
 	{URLs: []string{"stun:stun.l.google.com:19302"}},
 	{URLs: []string{"stun:stun1.l.google.com:19302"}},
+	{URLs: []string{"stun:stun2.l.google.com:19302"}},
 	{URLs: []string{"stun:stun.cloudflare.com:3478"}},
-	{URLs: []string{"stun:stun.freeswitch.org:3478"}},
 }
 
 // Session wraps a Pion WebRTC PeerConnection with clean, high-level lifecycle abstractions.
@@ -36,7 +36,7 @@ func NewSession(ctx context.Context, log *logger.Logger) (*Session, error) {
 	}
 
 	settingEngine := webrtc.SettingEngine{}
-	settingEngine.SetICETimeouts(5*time.Second, 15*time.Second, 2*time.Second)
+	settingEngine.SetICETimeouts(10*time.Second, 30*time.Second, 2*time.Second)
 	settingEngine.SetInterfaceFilter(func(name string) bool {
 		lower := strings.ToLower(name)
 		if strings.HasPrefix(lower, "docker") ||
@@ -88,7 +88,7 @@ func (s *Session) CreateOffer() (*webrtc.SessionDescription, error) {
 	select {
 	case <-gatherComplete:
 		s.log.Info("ICE candidate gathering complete.")
-	case <-time.After(5 * time.Second):
+	case <-time.After(8 * time.Second):
 		s.log.Warn("ICE gathering timed out, proceeding with collected candidates.")
 	}
 
@@ -122,7 +122,7 @@ func (s *Session) ApplyRemoteOffer(offer webrtc.SessionDescription) (*webrtc.Ses
 	select {
 	case <-gatherComplete:
 		s.log.Info("ICE candidate gathering complete.")
-	case <-time.After(5 * time.Second):
+	case <-time.After(8 * time.Second):
 		s.log.Warn("ICE gathering timed out, proceeding with collected candidates.")
 	}
 

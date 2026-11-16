@@ -364,6 +364,10 @@ func (r *RoomSignaler) cleanupRoom(clean string) {
 		close(stop)
 		delete(r.stopLoops, clean)
 	}
+	if stop, ok := r.stopLoops[clean+"-answer"]; ok {
+		close(stop)
+		delete(r.stopLoops, clean+"-answer")
+	}
 	delete(r.answerChans, clean)
 	r.mu.Unlock()
 	cleanLocalRendezvous(clean)
@@ -403,42 +407,81 @@ func (r *RoomSignaler) WaitForAnswer(ctx context.Context, roomCode string) (stri
 
 	r.log.Info("Waiting for player answer on BitTorrent DHT for room [%s]...", clean)
 
-	ticker := time.NewTicker(1500 * time.Millisecond)
-	defer ticker.Stop()
+	resultChan := make(chan string, 1)
 
-	for {
-		select {
-		case <-ctx.Done():
-			return "", ctx.Err()
-		case ans := <-ansChan:
-			r.log.Info("Received player answer from local notification!")
-			return ans, nil
-		case <-ticker.C:
-			// Check local machine rendezvous
-			if ans := readLocalRendezvous(clean, "answer"); ans != "" && strings.HasPrefix(ans, "P2P-ANSWER-") {
-				r.log.Info("Received player answer from local machine rendezvous!")
-				return ans, nil
+	// Local rendezvous polling goroutine
+	go func() {
+		ticker := time.NewTicker(500 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if ans := readLocalRendezvous(clean, "answer"); ans != "" && strings.HasPrefix(ans, "P2P-ANSWER-") {
+					r.log.Info("Received player answer from local machine rendezvous!")
+					select {
+					case resultChan <- ans:
+					default:
+					}
+					return
+				}
+			}
+		}
+	}()
+
+	// Remote DHT query goroutine with ample traversal timeout
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			default:
 			}
 
-			// Query remote DHT
-			queryCtx, queryCancel := context.WithTimeout(ctx, 4*time.Second)
+			queryCtx, queryCancel := context.WithTimeout(ctx, 25*time.Second)
 			res, _, err := getput.Get(queryCtx, target, r.server, nil, salt)
 			queryCancel()
+
 			if err == nil && len(res.V) > 0 {
 				var raw []byte
 				if err := bencode.Unmarshal(res.V, &raw); err == nil && len(raw) > 0 {
 					if ans, err := UnpackDHTToken(clean, raw); err == nil && strings.HasPrefix(ans, "P2P-ANSWER-") {
 						r.log.Info("Received and decrypted player answer from BitTorrent DHT!")
-						return ans, nil
+						select {
+						case resultChan <- ans:
+						default:
+						}
+						return
 					}
 				}
 				var answer string
 				if err := bencode.Unmarshal(res.V, &answer); err == nil && strings.HasPrefix(answer, "P2P-ANSWER-") {
 					r.log.Info("Received player answer from BitTorrent DHT!")
-					return answer, nil
+					select {
+					case resultChan <- answer:
+					default:
+					}
+					return
 				}
 			}
+
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(1 * time.Second):
+			}
 		}
+	}()
+
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case ans := <-ansChan:
+		r.log.Info("Received player answer from local notification!")
+		return ans, nil
+	case ans := <-resultChan:
+		return ans, nil
 	}
 }
 
@@ -471,45 +514,79 @@ func (r *RoomSignaler) GetOffer(ctx context.Context, roomCode string) (string, e
 
 	r.log.Info("Resolving room [%s] on BitTorrent DHT...", clean)
 
-	ticker := time.NewTicker(1500 * time.Millisecond)
-	defer ticker.Stop()
+	resultChan := make(chan string, 1)
 
-	for {
-		// Re-check local rendezvous on each tick
-		if offer := readLocalRendezvous(clean, "offer"); offer != "" && strings.HasPrefix(offer, "P2P-OFFER-") {
-			r.log.Info("Resolved room [%s] offer from local machine rendezvous", clean)
-			return offer, nil
-		}
-
-		select {
-		case <-ctx.Done():
-			return "", ctx.Err()
-		default:
-		}
-
-		queryCtx, queryCancel := context.WithTimeout(ctx, 4*time.Second)
-		res, _, err := getput.Get(queryCtx, target, r.server, nil, salt)
-		queryCancel()
-		if err == nil && len(res.V) > 0 {
-			var raw []byte
-			if err := bencode.Unmarshal(res.V, &raw); err == nil && len(raw) > 0 {
-				if offer, err := UnpackDHTToken(clean, raw); err == nil && strings.HasPrefix(offer, "P2P-OFFER-") {
-					r.log.Info("Resolved and decrypted room [%s] offer from BitTorrent DHT", clean)
-					return offer, nil
+	// Goroutine 1: Continuous local rendezvous check
+	go func() {
+		ticker := time.NewTicker(500 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if offer := readLocalRendezvous(clean, "offer"); offer != "" && strings.HasPrefix(offer, "P2P-OFFER-") {
+					r.log.Info("Resolved room [%s] offer from local machine rendezvous", clean)
+					select {
+					case resultChan <- offer:
+					default:
+					}
+					return
 				}
 			}
-			var offer string
-			if err := bencode.Unmarshal(res.V, &offer); err == nil && strings.HasPrefix(offer, "P2P-OFFER-") {
-				r.log.Info("Resolved room [%s] offer from BitTorrent DHT", clean)
-				return offer, nil
+		}
+	}()
+
+	// Goroutine 2: DHT lookup loop with full traversal allowance (not aborted prematurely)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			default:
+			}
+
+			// Allow up to 25s per traversal iteration (giving Kademlia time to route properly)
+			queryCtx, queryCancel := context.WithTimeout(ctx, 25*time.Second)
+			res, _, err := getput.Get(queryCtx, target, r.server, nil, salt)
+			queryCancel()
+
+			if err == nil && len(res.V) > 0 {
+				var raw []byte
+				if err := bencode.Unmarshal(res.V, &raw); err == nil && len(raw) > 0 {
+					if offer, err := UnpackDHTToken(clean, raw); err == nil && strings.HasPrefix(offer, "P2P-OFFER-") {
+						r.log.Info("Resolved and decrypted room [%s] offer from BitTorrent DHT", clean)
+						select {
+						case resultChan <- offer:
+						default:
+						}
+						return
+					}
+				}
+				var offer string
+				if err := bencode.Unmarshal(res.V, &offer); err == nil && strings.HasPrefix(offer, "P2P-OFFER-") {
+					r.log.Info("Resolved room [%s] offer from BitTorrent DHT", clean)
+					select {
+					case resultChan <- offer:
+					default:
+					}
+					return
+				}
+			}
+
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(1 * time.Second):
 			}
 		}
+	}()
 
-		select {
-		case <-ctx.Done():
-			return "", ctx.Err()
-		case <-ticker.C:
-		}
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case offer := <-resultChan:
+		return offer, nil
 	}
 }
 
@@ -529,6 +606,11 @@ func (r *RoomSignaler) PublishAnswer(ctx context.Context, roomCode, answerToken 
 		default:
 		}
 	}
+	if stop, exists := r.stopLoops[clean+"-answer"]; exists {
+		close(stop)
+	}
+	stopChan := make(chan struct{})
+	r.stopLoops[clean+"-answer"] = stopChan
 	r.mu.Unlock()
 
 	// 2. Store in local machine rendezvous
@@ -546,19 +628,41 @@ func (r *RoomSignaler) PublishAnswer(ctx context.Context, roomCode, answerToken 
 		return fmt.Errorf("pack answer token: %w", err)
 	}
 
-	_, err = getput.Put(ctx, target, r.server, salt, func(seq int64) bep44.Put {
-		item, err := bep44.NewItem(payload, salt, seq+1, 0, privKey)
+	putDHT := func() {
+		_, err := getput.Put(ctx, target, r.server, salt, func(seq int64) bep44.Put {
+			item, err := bep44.NewItem(payload, salt, seq+1, 0, privKey)
+			if err != nil {
+				r.log.Error("Failed to build BEP44 answer item: %v", err)
+				return bep44.Put{}
+			}
+			return item.ToPut()
+		})
 		if err != nil {
-			r.log.Error("Failed to build BEP44 answer item: %v", err)
-			return bep44.Put{}
+			r.log.Warn("DHT put answer notice: %v", err)
+		} else {
+			r.log.Info("Answer successfully announced to BitTorrent DHT for room [%s]", clean)
 		}
-		return item.ToPut()
-	})
-	if err != nil {
-		return fmt.Errorf("dht put answer: %w", err)
 	}
 
-	r.log.Info("Answer successfully announced to BitTorrent DHT for room [%s]", clean)
+	putDHT()
+
+	// 4. Background re-announcer: keeps refreshing answer on DHT as node table grows
+	go func() {
+		ticker := time.NewTicker(6 * time.Second)
+		defer ticker.Stop()
+		maxLifetime := time.After(3 * time.Minute)
+		for {
+			select {
+			case <-stopChan:
+				return
+			case <-maxLifetime:
+				return
+			case <-ticker.C:
+				putDHT()
+			}
+		}
+	}()
+
 	return nil
 }
 

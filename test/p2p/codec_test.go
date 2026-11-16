@@ -130,3 +130,41 @@ func TestTokenCodec_DecompressionBomb(t *testing.T) {
 	}
 }
 
+func TestTokenCodec_WhitespaceAndFormatting(t *testing.T) {
+	codec := p2p.NewTokenCodec()
+	sampleSDP := "v=0\r\no=- 12345 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 127.0.0.1\r\na=mid:0\r\na=sctp-port:5000\r\n"
+
+	offer := webrtc.SessionDescription{
+		Type: webrtc.SDPTypeOffer,
+		SDP:  sampleSDP,
+	}
+
+	token, err := codec.Encode(offer)
+	if err != nil {
+		t.Fatalf("Encode offer: %v", err)
+	}
+
+	// Simulate Discord/chat app newline splitting and user copy-paste with surrounding backticks
+	dirtyToken := "\n`  " + token[:50] + "\r\n " + token[50:100] + "\n\t" + token[100:] + " `\n"
+
+	decoded, err := codec.Decode(dirtyToken)
+	if err != nil {
+		t.Fatalf("Failed to decode token with embedded whitespace: %v", err)
+	}
+	if decoded.Type != webrtc.SDPTypeOffer {
+		t.Errorf("expected SDPTypeOffer, got: %v", decoded.Type)
+	}
+	if decoded.SDP != sampleSDP {
+		t.Errorf("decoded SDP did not match original")
+	}
+
+	// Also verify TokenToCompressedBytes handles dirty tokens
+	typeByte, _, err := p2p.TokenToCompressedBytes(dirtyToken)
+	if err != nil {
+		t.Fatalf("TokenToCompressedBytes failed with dirty token: %v", err)
+	}
+	if typeByte != 0x01 {
+		t.Errorf("expected typeByte 0x01, got %x", typeByte)
+	}
+}
+

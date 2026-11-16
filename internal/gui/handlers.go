@@ -148,7 +148,10 @@ func (s *Server) handleJoinInit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{"token": answerToken})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"token": answerToken,
+		"port":  cp.BoundPort(),
+	})
 }
 
 func isValidRoomCode(room string) bool {
@@ -260,8 +263,8 @@ func (s *Server) handleDHTJoin(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 
-	// Locate offer on DHT (up to 30 seconds)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	// Locate offer on DHT (up to 60 seconds)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
 	offerToken, err := signaler.GetOffer(ctx, room)
@@ -291,7 +294,7 @@ func (s *Server) handleDHTJoin(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"room":    room,
-		"port":    req.Port,
+		"port":    cp.BoundPort(),
 		"success": true,
 	})
 }

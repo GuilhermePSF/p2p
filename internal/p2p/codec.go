@@ -34,7 +34,8 @@ func NewTokenCodec() *TokenCodec {
 // CompactSDP trims redundant attributes and components that are not needed for WebRTC DataChannels,
 // dramatically reducing SDP size to fit easily within BitTorrent DHT BEP 44 limits.
 func CompactSDP(sdp string) string {
-	lines := strings.Split(sdp, "\r\n")
+	normalized := strings.ReplaceAll(sdp, "\r\n", "\n")
+	lines := strings.Split(normalized, "\n")
 	var kept []string
 	srflxCount := make(map[string]int)
 
@@ -106,9 +107,19 @@ func (c *TokenCodec) Encode(desc webrtc.SessionDescription) (string, error) {
 	return OfferPrefix + encoded, nil
 }
 
+func cleanToken(token string) string {
+	clean := strings.TrimSpace(token)
+	clean = strings.Trim(clean, "`\"'")
+	clean = strings.ReplaceAll(clean, "\r", "")
+	clean = strings.ReplaceAll(clean, "\n", "")
+	clean = strings.ReplaceAll(clean, " ", "")
+	clean = strings.ReplaceAll(clean, "\t", "")
+	return clean
+}
+
 // Decode decompresses and decodes a token back into a webrtc.SessionDescription.
 func (c *TokenCodec) Decode(token string) (*webrtc.SessionDescription, error) {
-	clean := strings.TrimSpace(token)
+	clean := cleanToken(token)
 	clean = strings.TrimPrefix(clean, OfferPrefix)
 	clean = strings.TrimPrefix(clean, AnswerPrefix)
 
@@ -149,7 +160,7 @@ func (c *TokenCodec) Decode(token string) (*webrtc.SessionDescription, error) {
 
 // TokenToCompressedBytes extracts the raw compressed zlib bytes from a token without Base64 overhead.
 func TokenToCompressedBytes(token string) (byte, []byte, error) {
-	clean := strings.TrimSpace(token)
+	clean := cleanToken(token)
 	var typeByte byte
 	if strings.HasPrefix(clean, OfferPrefix) {
 		typeByte = 0x01
