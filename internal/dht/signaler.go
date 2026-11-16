@@ -21,10 +21,16 @@ import (
 	"github.com/anacrolix/dht/v2/bep44"
 	"github.com/anacrolix/dht/v2/exts/getput"
 	"github.com/anacrolix/dht/v2/krpc"
+	analog "github.com/anacrolix/log"
 	"github.com/anacrolix/torrent/bencode"
 	"playp2p/internal/logger"
 	"playp2p/internal/p2p"
 )
+
+func init() {
+	// Silence raw DHT library stderr output so it does not corrupt the TUI or terminal canvas
+	analog.DefaultHandler = analog.DiscardHandler
+}
 
 var (
 	ErrTimeout       = errors.New("dht operation timed out")
