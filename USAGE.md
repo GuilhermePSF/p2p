@@ -1,74 +1,77 @@
-# Usage Guide
+# p2p CLI Usage Guide
 
-playp2p supports three modes:
-1. Web GUI (default)
-2. Interactive Terminal UI (`--tui`)
-3. Headless CLI (`--headless`)
+`p2p` is a single binary. Running it with no arguments opens the GUI; any subcommand below runs it headless — each invocation owns its own tunnel for as long as the process is alive (there is no background daemon to attach to or detach from).
 
 ---
 
-## 1. Web GUI (Default)
-
-Run the binary with no arguments:
+## 1. Hosting a TCP service
 
 ```bash
-./bin/playp2p
+# Auto-generate room code and host in foreground:
+./bin/p2p host -p 8080
 ```
 
-Opens `http://127.0.0.1:38241` in your browser.
+**Output**:
+```
+Tunneling local port 8080
+  Room Code    : CRAFT-89  (copied to clipboard)
+  Join Command : p2p join CRAFT-89
 
-### Hosting:
-1. Enter your game port (for example `25565` for Minecraft).
-2. Click **Create Room**.
-3. Copy the 6-character room code (e.g. `MINE-42`) and send it to your friend.
+Waiting for a peer to join on CRAFT-89... (Ctrl+C to disconnect)
 
-### Joining:
-1. Enter the host's room code.
-2. Click **Join Room**.
-3. Open your game client and connect to `127.0.0.1:25565`.
+Peer connected via direct P2P (WebRTC) — tunneling port 8080
+Tunnel active on port 8080 | RTT: 18 ms | Down: 42.5 KB/s | Up: 128.0 KB/s
+```
 
-### Background, Tray & Watchdog:
-- **System Tray**: Minimizes to the notification area on Linux and Windows. Click the icon to reopen the GUI or quit.
-- **Windows Auto-Hide**: Hides the command prompt window when started from Windows Explorer.
-- **Watchdog Timer**: If all browser tabs are closed, playp2p automatically shuts down cleanly after 60 seconds of inactivity (deferred if a game tunnel is active).
-- **Turn Off**: Use the `TURN OFF` button in the header or tray menu to stop this instance or kill all lingering background instances.
+### Flags
+- `--port, -p`: local TCP port to expose (default `8080`).
+- `--room, -r`: custom alphanumeric room code (auto-generated if omitted).
+- `--password, -x`: optional password; without it, anyone who finds the room code on the signaling mesh can decrypt the connection offer. With it, the password gates decryption too.
+
+Press `Ctrl+C` to disconnect and exit.
 
 ---
 
-## 2. Terminal UI (TUI)
-
-For SSH or terminal-only setups:
+## 2. Joining a remote service
 
 ```bash
-./bin/playp2p --tui
+./bin/p2p join CRAFT-89 -p 6969
 ```
 
-### Controls:
-- `1`: Host with BitTorrent DHT room code
-- `2`: Join with room code
-- `3`: Host with manual token
-- `4`: Join with manual token
-- `c`: Copy current room code or token
-- `ctrl+y`: Force-copy current code
-- `esc`: Blur active input or return to menu
-- `q`: Quit
+**Output**:
+```
+Searching for room [CRAFT-89] on the signaling mesh...
+Connected to room [CRAFT-89]
+  Local port : 127.0.0.1:6969
+
+Tunnel active on port 6969. (Ctrl+C to disconnect)
+
+Peer connected via direct P2P (WebRTC) — tunneling port 6969
+Tunnel active on port 6969 | RTT: 18 ms | Down: 42.5 KB/s | Up: 128.0 KB/s
+```
+
+Point any TCP client at `127.0.0.1:6969` — traffic there tunnels straight through to the host's exposed port.
+
+### Flags
+- `--room, -r`: room code to join (can also be given as a positional argument).
+- `--port, -p`: local port to bind (default `8080`).
+- `--password, -x`: must match what the host set, if any.
+- `--peer`: optional known host IP for a faster direct connection (skips waiting on the signaling mesh).
 
 ---
 
-## 3. Headless CLI
-
-For scripts, headless servers, or Docker:
+## 3. Probing a room before joining
 
 ```bash
-# Host game port 25565 on room MINE-42:
-./bin/playp2p --headless --host --game-port 25565 --room MINE-42
-
-# Join room MINE-42 and expose locally on port 25565:
-./bin/playp2p --headless --join --local-port 25565 --room MINE-42
+./bin/p2p ping CRAFT-89
 ```
+Checks whether a room code is currently advertised on the signaling mesh, without starting a tunnel. Useful to confirm the host is actually up before you try to join.
 
-### Manual Offline Tokens (Air-Gapped):
+---
+
+## 4. The GUI
+
 ```bash
-./bin/playp2p --headless --host --game-port 25565
-./bin/playp2p --headless --join --local-port 25565 --offer "P2P-OFFER-..."
+./bin/p2p
 ```
+With no arguments, `p2p` opens a native window (Fyne — no browser involved) with the same Host/Join actions and a status panel that's always live, since the GUI *is* the tunnel process, not a client of one.

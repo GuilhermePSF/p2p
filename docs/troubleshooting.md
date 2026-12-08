@@ -1,6 +1,6 @@
 # Troubleshooting & Network Diagnostics
 
-This guide covers common network configurations, NAT limitations, and error resolutions when running `playp2p`.
+Common network configurations, NAT limitations, and error resolutions when running `p2p`.
 
 ---
 
@@ -10,54 +10,50 @@ WebRTC UDP hole punching relies on how residential routers map internal private 
 
 | NAT Type | Behavior | Hole Punching Success Rate |
 | :--- | :--- | :--- |
-| **Full Cone NAT** | Mappings are persistent for any remote host | 100% |
-| **Address-Restricted Cone** | Outbound packet to destination IP allows replies from any port on that IP | 95%+ |
-| **Port-Restricted Cone** | Outbound packet to destination IP:Port allows replies only from that exact IP:Port | 90%+ |
-| **Symmetric NAT** | Allocates a completely new random external port for every unique destination endpoint | Difficult between two Symmetric NATs |
+| **Full Cone NAT** | Mappings are persistent for any remote host | ~100% |
+| **Address-Restricted Cone** | Outbound packet to a destination IP allows replies from any port on that IP | 95%+ |
+| **Port-Restricted Cone** | Outbound packet to a destination IP:port allows replies only from that exact IP:port | 90%+ |
+| **Symmetric NAT** | Allocates a new random external port for every unique destination endpoint | Difficult between two Symmetric NATs |
 
-### Symmetric NAT Handling
-If both the host and the player are behind strict **Symmetric NAT** (common on cellular/mobile hotspots and some corporate networks), standard UDP hole punching cannot predict the remote port mappings.
+### Symmetric NAT & mitigations
+If both peers are behind strict Symmetric NAT (common on cellular hotspots), standard hole punching can't predict the remote port mapping. `p2p` mitigates this automatically:
 
-**Mitigations for Symmetric NAT**:
-- **Asymmetric Pairings**: Hole punching succeeds if at least one participant is behind a Cone NAT or has a direct public IP. Have the player with standard residential broadband host the room.
-- **UPnP (Universal Plug and Play)**: Ensure UPnP is enabled in your home router settings so `playp2p` can map external ports directly.
-- **Single Port Forward**: If both players have Symmetric NAT, having the host forward a single UDP port on their router allows incoming connections immediately.
+- **UPnP port mapping**: if either peer's router supports UPnP/NAT-PMP, that peer becomes Full Cone/Open NAT, which makes hole punching reliable even if the other peer is on a strict mobile NAT.
+- **Dual-stack IPv6**: native IPv6 candidates bypass NAT entirely where both ends have it.
+- **Port 443 STUN**: a STUN server reachable on port 443 helps on networks with restrictive egress firewalls.
+- **Optional TURN relay**: for double-NAT-to-double-NAT cases with neither UPnP nor IPv6, set:
+  ```bash
+  export PLAYP2P_TURN_SERVER="turn:openrelay.metered.ca:443"
+  export PLAYP2P_TURN_USER="openrelayproject"
+  export PLAYP2P_TURN_PASS="openrelayproject"
+  ./bin/p2p host -p 8080
+  ```
 
 ---
 
-## Common Issues & Solutions
+## Common Issues
 
-### 1. "Room not found on BitTorrent DHT: context deadline exceeded"
-- **Cause**: The player attempted to join before the host's offer finished announcing on the DHT network, or UDP port 6881 is filtered by the ISP.
-- **Resolution**:
-  1. Ensure the host clicks **Create Room** first and wait 5 to 10 seconds before the player clicks **Join Room**.
-  2. Verify that the 6-character room code matches exactly.
-  3. If your ISP throttles or blocks BitTorrent DHT traffic, switch to **Manual Token Mode** in the interface to exchange invite codes directly.
+### Room code not resolving
+- **Symptom**: `join` keeps searching for longer than expected or times out.
+- **Cause**: likely a network blocking BitTorrent DHT UDP traffic via DPI (campus/corporate/hotel Wi-Fi), or the host and join commands used different room codes.
+- **Fix**:
+  1. `p2p` automatically races the WSS mesh over TLS port 443 alongside the DHT; on DHT-blocking networks it resolves there instead, usually within 500ms.
+  2. Same subnet resolves via LAN multicast in under 10ms regardless.
+  3. Double-check the room code matches exactly on both sides — a stale or mistyped code can resolve to someone else's (or your own earlier test's) leftover offer still cached on the DHT, which connects but goes nowhere.
 
-### 2. "bind: address already in use"
-- **Cause**: Another application or local game instance is already listening on the requested port (typically `25565`).
-- **Resolution**:
-  - In the Join panel, change the **Local Port** to another number (e.g. `25566`).
-  - In your game client, connect to `127.0.0.1:25566`.
+### `bind: address already in use`
+- **Cause**: another process is already listening on the requested local port.
+- **Fix**: pick a different `--port`/`-p` value on `join` (or `host`), and point your client at that port instead.
 
-### 3. Game Client Shows "Connection Refused"
-- **Cause**: The P2P tunnel is connected, but the host's game server is not currently running or listening on the specified game port.
-- **Resolution**:
-  1. Confirm the game server is launched on the host machine before players attempt to connect.
-  2. For Minecraft "Open to LAN", verify that the 5-digit port displayed in the in-game chat was entered correctly in the host's PlayP2P panel.
+### Connection accepted but then resets / hangs
+- **Cause**: the host's target service isn't actually listening on the port being tunneled, or the tunnel went idle long enough to hit a transient ICE blip.
+- **Fix**: confirm the target service is running on the host before a peer connects; `p2p host` warns at startup if nothing is listening yet. If it persists after confirming the service is up, it's worth filing as a bug — recent fixes already addressed two related causes (a context-lifetime bug killing join sessions early, and treating a transient `Disconnected` ICE state as fatal).
 
-### 4. Windows Firewall Blocks Incoming Packets
-- **Cause**: Windows Defender Firewall blocked `playp2p` when first launched.
-- **Resolution**:
-  1. Open Windows Settings -> **Privacy & Security** -> **Windows Security** -> **Firewall & network protection**.
-  2. Click **Allow an app through firewall**.
-  3. Locate `playp2p.exe` and ensure both **Private** and **Public** checkboxes are checked.
+### Windows Firewall blocks incoming packets
+- **Fix**: Windows Settings → Privacy & Security → Windows Security → Firewall & network protection → Allow an app through firewall → locate `p2p.exe` and check both Private and Public.
 
 ---
 
 ## Log Inspection
 
-Detailed diagnostic logs can be inspected:
-- **Web GUI**: Scroll to the System Logs panel at the bottom of the interface.
-- **TUI**: View real-time logs in the bottom viewport of the dashboard.
-- **Headless CLI**: Logs are output directly to standard error with timestamps and severity tags (`[INFO]`, `[P2P]`, `[WARN]`, `[ERROR]`).
+`p2p` logs to standard output/error with severity tags (`[INFO]`, `[P2P]`, `[WARN]`, `[ERROR]`) — both in headless CLI mode and when the GUI is launched from a terminal.

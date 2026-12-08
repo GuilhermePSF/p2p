@@ -1,59 +1,95 @@
-# playp2p
+# p2p
 
-Decentralized peer-to-peer TCP tunnel bridge written in pure Go.
-Direct UDP hole punching for Minecraft, Terraria, and any TCP game server.
-Zero relays, zero central servers, zero VPN drivers, zero admin rights.
-
----
-
-## What is it?
-
-playp2p connects two computers directly over the internet through residential NATs without port forwarding, Hamachi, or third-party relay proxies.
-
-Signaling is decentralized. Instead of a central server, playp2p exchanges connection offers across the public BitTorrent DHT (BEP 44) using 6-character room codes (like `MINE-42`), encrypted end-to-end with AES-256-GCM.
+Decentralized peer-to-peer TCP tunnel bridge.
+Connects two machines on different networks directly and exposes any TCP service across the tunnel — a local game server, a web app, a dev API, anything that speaks TCP.
+Zero relays, zero central servers, zero VPN drivers, zero admin rights. All in pure Go.
 
 ---
 
-## Quick Start
+## How it works, in one paragraph
 
-### 1. Download or Build
+Pick a room code (or let it auto-generate) and an optional password. Both sides find each other through a multi-tier signaling mesh (local rendezvous, LAN multicast, a public WSS mesh, and the BitTorrent mainline DHT — whichever resolves first), then connect directly over a WebRTC DataChannel using UDP hole punching (UPnP, STUN, and optional TURN fallback for strict NATs). One peer's local TCP port gets tunneled straight through to the other peer's local TCP port. No signup, no server to run yourself, no port forwarding.
+
+---
+
+## Single binary, two ways to run it
+
+`p2p` is one binary:
+
+- **No arguments** → opens a native desktop GUI (built with Fyne — no browser, no webview).
+- **Any subcommand** (`host`, `join`, `ping`) → runs headless, for scripts/servers/CI.
+
+There is no background daemon and no IPC layer — the binary you run *is* the tunnel for as long as it's running.
+
+---
+
+## Quick start
+
+### Build
 ```bash
-git clone https://github.com/GuilhermePSF/player2p.git
-cd player2p
-go build -o bin/playp2p ./cmd/playp2p
+make build
+```
+Produces `bin/p2p`. Requires CGO (the GUI links against system OpenGL/X11/Wayland — see [Build Requirements](#build-requirements) below).
+
+### Host a TCP service
+```bash
+./bin/p2p host --port 8080
+# or with a chosen room code and password:
+./bin/p2p host -p 8080 -r CRAFT-89 --password hunter2
+```
+Prints a room code (copied to clipboard) and waits for a peer.
+
+### Connect to it from another machine
+```bash
+./bin/p2p join CRAFT-89 -p 6969 --password hunter2
+```
+Binds `127.0.0.1:6969` locally; anything connecting there is tunneled to the host's port 8080.
+
+### Or just run it with no arguments
+```bash
+./bin/p2p
+```
+Opens the GUI — same `host`/`join` actions, with always-live connection status (no separate daemon to lose sync with).
+
+See [USAGE.md](USAGE.md) for the full CLI reference.
+
+---
+
+## Build requirements
+
+The GUI is built with [Fyne](https://fyne.io), which needs CGO and a few system libraries at build *and* run time:
+
+| Platform | Needed |
+|---|---|
+| Linux | OpenGL, X11 or Wayland dev libs, `pkg-config` |
+| macOS | Xcode command line tools |
+| Windows | a C compiler (e.g. `gcc` via MSYS2/TDM-GCC) |
+
+On NixOS specifically, these aren't in a default shell — wrap build/run commands in:
+```bash
+nix-shell -p libGL pkg-config wayland libxkbcommon xorg.libX11 xorg.libXcursor xorg.libXrandr xorg.libXinerama xorg.libXi xorg.libXext xorg.libXxf86vm --run 'make build'
 ```
 
-### 2. Run
-```bash
-./bin/playp2p
-```
-Opens the control panel at `http://127.0.0.1:38241`.
+---
 
-- **Host**: Enter your game port (e.g. `25565`) and click **Create Room**. Share the 6-character room code with your friend.
-- **Client**: Enter the code and click **Join Room**. Once connected, open your game and connect to `127.0.0.1:25565`.
+## Security model
+
+- Room code → public lookup key on the signaling mesh (just an address, not a secret).
+- Room code + password → AES-256-GCM key that encrypts the actual offer/answer payload. Without the matching password, a peer can see that a room exists but can't decrypt the connection details.
+- The WebRTC transport itself is DTLS-encrypted end to end regardless of password.
+- Password is optional; omitting it falls back to room-code-only encryption (same as before this field existed).
 
 ---
 
-## Features
+## Documentation
 
-- **Direct P2P UDP Hole Punching**: Traffic flows directly between peers. STUN is only used to discover external IP mappings.
-- **BitTorrent DHT Signaling (BEP 44)**: Room discovery happens over Kademlia with AES-256-GCM encryption. No accounts or central servers.
-- **Air-Gapped Token Mode**: Offline Base64 tokens available when UDP DHT traffic is blocked.
-- **Low Latency Pipeline**: `TCP_NODELAY` enabled on all sockets and zero-allocation `sync.Pool` 32 KB chunk streaming.
-- **Three Interfaces**: Web GUI (default), interactive terminal UI (`--tui`), and headless CLI (`--headless`).
-
----
-
-## Documentation & Guides
-
-- [Usage Guide](USAGE.md): Web GUI, TUI hotkeys, and headless CLI flags.
-- [Installation](INSTALL.md): Cross-compilation for Windows, macOS, and Linux.
-- [Security Policy](SECURITY.md): Disclaimer, encryption details, and vulnerability reports.
-- [Contributing](CONTRIBUTING.md): Code standards and AI policy.
-- [Documentation Site](https://guilhermepsf.github.io/player2p/): Architecture, benchmarks, and troubleshooting.
+- [USAGE.md](USAGE.md) — full CLI command reference
+- [docs/architecture.md](docs/architecture.md) — package layout and data flow
+- [docs/signaling-modes.md](docs/signaling-modes.md) — how peer discovery works
+- [docs/troubleshooting.md](docs/troubleshooting.md) — NAT types, firewalls, common errors
 
 ---
 
 ## License
 
-Licensed under the [GNU General Public License v3.0](LICENSE).
+GNU General Public License v3.0
