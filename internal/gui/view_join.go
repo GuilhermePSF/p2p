@@ -1,0 +1,63 @@
+package gui
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/widget"
+
+	"playp2p/internal/facade"
+)
+
+// newJoinForm builds the "join" panel. Like newHostForm, it fires engine.Join
+// and lets the status view react to the resulting event stream.
+func newJoinForm(w fyne.Window, engine facade.Engine) fyne.CanvasObject {
+	roomEntry := widget.NewEntry()
+	roomEntry.SetPlaceHolder("e.g. CRAFT-89")
+	portEntry := widget.NewEntry()
+	portEntry.SetText("8080")
+	passEntry := widget.NewPasswordEntry()
+	peerEntry := widget.NewEntry()
+	peerEntry.SetPlaceHolder("optional, host IP for a faster direct connection")
+
+	form := widget.NewForm(
+		widget.NewFormItem("Room code", roomEntry),
+		widget.NewFormItem("Local port", portEntry),
+		widget.NewFormItem("Password", passEntry),
+		widget.NewFormItem("Peer IP", peerEntry),
+	)
+
+	joinBtn := widget.NewButton("Join", func() {
+		if roomEntry.Text == "" {
+			dialog.ShowError(fmt.Errorf("room code is required"), w)
+			return
+		}
+		port := 8080
+		fmt.Sscanf(portEntry.Text, "%d", &port)
+
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 65*time.Second)
+			defer cancel()
+			st, err := engine.Join(ctx, facade.JoinConfig{
+				LocalPort: port,
+				RoomCode:  roomEntry.Text,
+				Password:  passEntry.Text,
+				PeerIP:    peerEntry.Text,
+			})
+			fyne.Do(func() {
+				if err != nil {
+					dialog.ShowError(err, w)
+					return
+				}
+				dialog.ShowInformation("Connected",
+					fmt.Sprintf("Joined room %s.\nConnect your client to 127.0.0.1:%d", st.Room, st.TargetPort), w)
+			})
+		}()
+	})
+
+	return container.NewVBox(form, joinBtn)
+}

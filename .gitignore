@@ -12,3 +12,6 @@ bin/
 # Python venv for MkDocs
 .venv/
 site/
+
+# Cargo build
+target/

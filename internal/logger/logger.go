@@ -9,6 +9,7 @@ import (
 type Level string
 
 const (
+	LevelDebug Level = "DEBUG"
 	LevelInfo  Level = "INFO"
 	LevelConn  Level = "CONN"
 	LevelData  Level = "DATA"
@@ -71,6 +72,10 @@ func (l *Logger) Log(lvl Level, format string, args ...any) {
 	for _, sub := range subs {
 		sub(entry)
 	}
+}
+
+func (l *Logger) Debug(format string, args ...any) {
+	l.Log(LevelDebug, format, args...)
 }
 
 func (l *Logger) Info(format string, args ...any) {
