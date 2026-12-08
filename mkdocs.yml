@@ -47,10 +47,6 @@ markdown_extensions:
 
 nav:
   - Overview: index.md
-  - Player Guide: guides/player-guide.md
+  - Architecture: architecture.md
   - Signaling Modes: signaling-modes.md
-  - Player2P: architecture.md
-  - Interface Reference: guides/interfaces.md
-  - Performance & Benchmarks: performance.md
-  - Technical Comparison: comparison.md
   - Troubleshooting: troubleshooting.md

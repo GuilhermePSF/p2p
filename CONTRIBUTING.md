@@ -49,9 +49,10 @@ Every security report or issue **must** include a comprehensive, step-by-step re
 
 ## 3. Engineering & Code Standards
 
-### Pure Go & Zero CGO
-- `playp2p` must cross-compile cleanly to Linux, Windows, and macOS without requiring a C toolchain (`CGO_ENABLED=0`).
-- Avoid external C dependencies, kernel-level drivers, or proprietary libraries.
+### CGO is required for the GUI, keep it isolated
+- The GUI (`internal/gui`) is built with Fyne, which needs CGO and system OpenGL/X11/Wayland libraries. This is an accepted tradeoff for a native (non-webview) desktop UI — don't try to work around it with build tags that fork behavior between CGO/non-CGO builds.
+- Everything outside `internal/gui` (`internal/cli`, `internal/facade`, `internal/tunnel`, `internal/signaling`, `internal/nat`, `internal/protocol`) should stay free of CGO and platform-specific dependencies, so the headless path stays easy to reason about and test.
+- Avoid kernel-level drivers or proprietary libraries anywhere in the codebase.
 
 ### Concurrency & Performance
 - Always use `sync.Pool` for high-frequency byte allocations on the packet streaming hot path.

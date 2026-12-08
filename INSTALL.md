@@ -1,47 +1,59 @@
 # Building & Installation
 
-`playp2p` is written in pure Go without any CGO dependencies (`CGO_ENABLED=0`). It compiles into a single, static portable executable with no external runtime libraries required.
+`p2p` is a single Go binary covering both the headless CLI and the native GUI. The GUI is built with [Fyne](https://fyne.io), which requires **CGO** and a few system libraries — this is no longer a zero-CGO, trivially cross-compiled binary.
 
 ---
 
 ## Prerequisites
 
-- **Go 1.23** or newer: [https://go.dev/dl/](https://go.dev/dl/)
+- **Go 1.23** or newer: https://go.dev/dl/
 - Git
+- A C compiler (CGO is required)
+- Platform GUI dependencies:
+
+| Platform | Needed |
+|---|---|
+| Linux | OpenGL, X11 or Wayland dev libraries, `pkg-config` |
+| macOS | Xcode command line tools (`xcode-select --install`) |
+| Windows | a C compiler, e.g. via MSYS2 or TDM-GCC |
+
+On NixOS, these aren't present in a default shell. Wrap build commands in:
+```bash
+nix-shell -p libGL pkg-config wayland libxkbcommon xorg.libX11 xorg.libXcursor xorg.libXrandr xorg.libXinerama xorg.libXi xorg.libXext xorg.libXxf86vm --run 'make build'
+```
 
 ---
 
 ## Build from Source
 
-### 1. Clone the Repository
+### 1. Clone the repository
 ```bash
 git clone https://github.com/GuilhermePSF/player2p.git
 cd player2p
 ```
 
-### 2. Build for Current Platform (Linux / macOS)
+### 2. Build for the current platform
 ```bash
-go build -o bin/playp2p ./cmd/playp2p
+make build
+```
+or directly:
+```bash
+CGO_ENABLED=1 go build -o bin/p2p ./cmd/p2p
 ```
 
-### 3. Cross-Compile for Windows (.exe)
-```bash
-GOOS=windows GOARCH=amd64 go build -o bin/playp2p.exe ./cmd/playp2p
-```
+### Cross-compiling
 
-### 4. Cross-Compile for macOS (Apple Silicon / ARM64)
-```bash
-GOOS=darwin GOARCH=arm64 go build -o bin/playp2p-mac ./cmd/playp2p
-```
+Cross-compiling a CGO binary (unlike the old pure-Go build) needs a matching C toolchain and GUI libraries for the *target* platform, not just `GOOS`/`GOARCH` env vars — there's no one-liner that reliably produces a working cross-compiled GUI binary from a single host. Build natively on each target platform, or use that platform's own toolchain in CI.
 
 ---
 
 ## Verification & Tests
 
-Run unit, DHT, WebRTC, and end-to-end integration tests using the Go race detector:
-
 ```bash
-go test -v -race -count=1 ./...
+make test
 ```
-
+or directly:
+```bash
+go test -v -race -count=1 ./internal/...
+```
 All test suites should complete with `PASS`.
