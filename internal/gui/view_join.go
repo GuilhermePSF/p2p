@@ -10,7 +10,7 @@ import (
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/widget"
 
-	"playp2p/internal/facade"
+	"github.com/GuilhermePSF/p2p/internal/facade"
 )
 
 // newJoinForm builds the "join" panel. Like newHostForm, it fires engine.Join

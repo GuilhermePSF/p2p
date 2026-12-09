@@ -8,8 +8,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"playp2p/internal/facade"
-	"playp2p/internal/logger"
+	"github.com/GuilhermePSF/p2p/internal/facade"
+	"github.com/GuilhermePSF/p2p/internal/logger"
 )
 
 func newJoinCmd() *cobra.Command {
@@ -24,7 +24,7 @@ func newJoinCmd() *cobra.Command {
 		Example: `  p2p join CRAFT-89
   p2p join CRAFT-89 --port 6969
   p2p join CRAFT-89 --peer 203.0.113.5
-  p2p join -r CRAFT-89 -p 8080 --password hunter2`,
+  p2p join -r CRAFT-89 -p 8080 --password mypassword`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 && room == "" {
 				room = args[0]

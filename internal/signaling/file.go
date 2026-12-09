@@ -12,9 +12,9 @@ import (
 func rendezvousDir() string {
 	uid := os.Getuid()
 	if uid >= 0 {
-		return filepath.Join(os.TempDir(), fmt.Sprintf("playp2p_rendezvous_%d", uid))
+		return filepath.Join(os.TempDir(), fmt.Sprintf("p2p_rendezvous_%d", uid))
 	}
-	return filepath.Join(os.TempDir(), "playp2p_rendezvous")
+	return filepath.Join(os.TempDir(), "p2p_rendezvous")
 }
 
 // writeLocalRendezvous writes an offer/answer token to the local filesystem for fast same-PC discovery.

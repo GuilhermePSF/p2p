@@ -3,7 +3,7 @@ package gui
 import (
 	"fyne.io/fyne/v2"
 
-	"playp2p/internal/facade"
+	"github.com/GuilhermePSF/p2p/internal/facade"
 )
 
 // subscribe starts a background listener on the engine's event stream and

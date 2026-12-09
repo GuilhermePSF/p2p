@@ -10,16 +10,16 @@ import (
 	"syscall"
 	"time"
 
-	"playp2p/internal/logger"
-	"playp2p/internal/protocol"
+	"github.com/GuilhermePSF/p2p/internal/logger"
+	"github.com/GuilhermePSF/p2p/internal/protocol"
 )
 
 const (
 	lanMulticastIP  = "239.255.77.88"
 	lanDefaultPort  = 25550
-	lanPrefixOffer  = "PLAYP2P_LAN_O:"
-	lanPrefixQuery  = "PLAYP2P_LAN_Q:"
-	lanPrefixAnswer = "PLAYP2P_LAN_A:"
+	lanPrefixOffer  = "P2P_LAN_O:"
+	lanPrefixQuery  = "P2P_LAN_Q:"
+	lanPrefixAnswer = "P2P_LAN_A:"
 )
 
 func lanListenConfig() net.ListenConfig {

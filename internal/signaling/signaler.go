@@ -10,8 +10,8 @@ import (
 
 	"github.com/anacrolix/dht/v2"
 	"github.com/anacrolix/dht/v2/bep44"
-	"playp2p/internal/logger"
-	"playp2p/internal/protocol"
+	"github.com/GuilhermePSF/p2p/internal/logger"
+	"github.com/GuilhermePSF/p2p/internal/protocol"
 )
 
 // RoomSignaler facilitates multi-tier peer-to-peer WebRTC signaling across:

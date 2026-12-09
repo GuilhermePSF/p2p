@@ -15,3 +15,8 @@ site/
 
 # Cargo build
 target/
+
+# IDE / editor / tool config
+.vscode/
+.idea/
+.claude/

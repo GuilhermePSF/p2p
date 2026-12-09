@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"playp2p/internal/logger"
-	"playp2p/internal/tunnel"
+	"github.com/GuilhermePSF/p2p/internal/logger"
+	"github.com/GuilhermePSF/p2p/internal/tunnel"
 )
 
 // startMockTCPEcho starts a TCP echo server to emulate a game server like Minecraft.

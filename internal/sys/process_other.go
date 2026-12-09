@@ -11,13 +11,13 @@ import (
 	"syscall"
 )
 
-// KillOtherInstances terminates all other running playp2p processes except this one.
+// KillOtherInstances terminates all other running p2p processes except this one.
 func KillOtherInstances() {
 	myPid := os.Getpid()
 	binName := filepath.Base(os.Args[0])
 	names := []string{binName}
-	if binName != "playp2p" {
-		names = append(names, "playp2p")
+	if binName != "p2p" {
+		names = append(names, "p2p")
 	}
 
 	for _, name := range names {

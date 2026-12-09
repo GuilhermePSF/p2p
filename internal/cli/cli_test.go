@@ -3,7 +3,7 @@ package cli_test
 import (
 	"testing"
 
-	"playp2p/internal/cli"
+	"github.com/GuilhermePSF/p2p/internal/cli"
 )
 
 func TestCLI_Help(t *testing.T) {

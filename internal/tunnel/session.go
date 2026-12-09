@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/pion/webrtc/v4"
-	"playp2p/internal/logger"
+	"github.com/GuilhermePSF/p2p/internal/logger"
 )
 
 // DefaultSTUNServers are reliable, open STUN servers across multiple global providers and ports for NAT hole punching.
@@ -63,11 +63,11 @@ func NewSession(ctx context.Context, log *logger.Logger) (*Session, error) {
 
 	// Prepare ICE servers (default public STUN + optional TURN relay fallback)
 	iceServers := append([]webrtc.ICEServer{}, DefaultSTUNServers...)
-	if turnServer := os.Getenv("PLAYP2P_TURN_SERVER"); turnServer != "" {
+	if turnServer := os.Getenv("P2P_TURN_SERVER"); turnServer != "" {
 		iceServers = append(iceServers, webrtc.ICEServer{
 			URLs:       []string{turnServer},
-			Username:   os.Getenv("PLAYP2P_TURN_USER"),
-			Credential: os.Getenv("PLAYP2P_TURN_PASS"),
+			Username:   os.Getenv("P2P_TURN_USER"),
+			Credential: os.Getenv("P2P_TURN_PASS"),
 		})
 	}
 

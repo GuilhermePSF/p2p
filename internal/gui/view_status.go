@@ -7,7 +7,7 @@ import (
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/widget"
 
-	"playp2p/internal/facade"
+	"github.com/GuilhermePSF/p2p/internal/facade"
 )
 
 // statusView always renders the engine's current state, live — never blank.

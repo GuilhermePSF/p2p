@@ -6,7 +6,7 @@
 
 ## Prerequisites
 
-- **Go 1.23** or newer: https://go.dev/dl/
+- **Go 1.24** or newer: https://go.dev/dl/
 - Git
 - A C compiler (CGO is required)
 - Platform GUI dependencies:
@@ -28,8 +28,8 @@ nix-shell -p libGL pkg-config wayland libxkbcommon xorg.libX11 xorg.libXcursor x
 
 ### 1. Clone the repository
 ```bash
-git clone https://github.com/GuilhermePSF/player2p.git
-cd player2p
+git clone https://github.com/GuilhermePSF/p2p.git
+cd p2p
 ```
 
 ### 2. Build for the current platform

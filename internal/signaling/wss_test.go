@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"playp2p/internal/logger"
-	"playp2p/internal/signaling"
+	"github.com/GuilhermePSF/p2p/internal/logger"
+	"github.com/GuilhermePSF/p2p/internal/signaling"
 )
 
 func TestWssRendezvous_OfferAnswerExchange_Mock(t *testing.T) {

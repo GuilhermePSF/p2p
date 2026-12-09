@@ -3,10 +3,10 @@ package main
 import (
 	"os"
 
-	"playp2p/internal/cli"
-	"playp2p/internal/facade"
-	"playp2p/internal/gui"
-	"playp2p/internal/logger"
+	"github.com/GuilhermePSF/p2p/internal/cli"
+	"github.com/GuilhermePSF/p2p/internal/facade"
+	"github.com/GuilhermePSF/p2p/internal/gui"
+	"github.com/GuilhermePSF/p2p/internal/logger"
 )
 
 func main() {

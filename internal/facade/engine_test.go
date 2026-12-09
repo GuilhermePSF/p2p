@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"playp2p/internal/facade"
-	"playp2p/internal/logger"
+	"github.com/GuilhermePSF/p2p/internal/facade"
+	"github.com/GuilhermePSF/p2p/internal/logger"
 )
 
 func TestEngine_InitialState(t *testing.T) {

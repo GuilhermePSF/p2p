@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"playp2p/internal/logger"
-	"playp2p/internal/nat"
+	"github.com/GuilhermePSF/p2p/internal/logger"
+	"github.com/GuilhermePSF/p2p/internal/nat"
 )
 
 func TestPortMapper_Lifecycle(t *testing.T) {

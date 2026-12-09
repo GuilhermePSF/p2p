@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"playp2p/internal/metrics"
-	"playp2p/internal/tunnel"
+	"github.com/GuilhermePSF/p2p/internal/metrics"
+	"github.com/GuilhermePSF/p2p/internal/tunnel"
 )
 
 func TestTuneTCPConn(t *testing.T) {

@@ -7,7 +7,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"playp2p/internal/facade"
+	"github.com/GuilhermePSF/p2p/internal/facade"
 )
 
 // monitorSession prints live telemetry from the engine's event stream and

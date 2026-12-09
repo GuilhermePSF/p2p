@@ -23,9 +23,9 @@ If both peers are behind strict Symmetric NAT (common on cellular hotspots), sta
 - **Port 443 STUN**: a STUN server reachable on port 443 helps on networks with restrictive egress firewalls.
 - **Optional TURN relay**: for double-NAT-to-double-NAT cases with neither UPnP nor IPv6, set:
   ```bash
-  export PLAYP2P_TURN_SERVER="turn:openrelay.metered.ca:443"
-  export PLAYP2P_TURN_USER="openrelayproject"
-  export PLAYP2P_TURN_PASS="openrelayproject"
+  export P2P_TURN_SERVER="turn:openrelay.metered.ca:443"
+  export P2P_TURN_USER="openrelayproject"
+  export P2P_TURN_PASS="openrelayproject"
   ./bin/p2p host -p 8080
   ```
 

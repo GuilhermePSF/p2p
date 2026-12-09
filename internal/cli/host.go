@@ -10,9 +10,9 @@ import (
 	"github.com/atotto/clipboard"
 	"github.com/spf13/cobra"
 
-	"playp2p/internal/facade"
-	"playp2p/internal/logger"
-	"playp2p/internal/signaling"
+	"github.com/GuilhermePSF/p2p/internal/facade"
+	"github.com/GuilhermePSF/p2p/internal/logger"
+	"github.com/GuilhermePSF/p2p/internal/signaling"
 )
 
 func newHostCmd() *cobra.Command {
@@ -25,7 +25,7 @@ func newHostCmd() *cobra.Command {
 		Short: "Expose a local TCP service through a P2P tunnel",
 		Example: `  p2p host --port 6969
   p2p host -p 8080 -r CRAFT-89
-  p2p host -p 6969 --password hunter2`,
+  p2p host -p 6969 --password mypassword`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()

@@ -10,7 +10,7 @@ import (
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/widget"
 
-	"playp2p/internal/facade"
+	"github.com/GuilhermePSF/p2p/internal/facade"
 )
 
 // Run builds and shows the Play2P native window, driving engine in-process.

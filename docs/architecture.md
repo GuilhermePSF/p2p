@@ -68,13 +68,13 @@ flowchart TD
 
     ICE --> Connect{"Connection Pairing"}
     Connect -->|Direct P2P| Direct["Direct DTLS/SCTP UDP Tunnel"]
-    Connect -->|Double-NAT Fallback| Relay["Optional TURN Relay (PLAYP2P_TURN_SERVER)"]
+    Connect -->|Double-NAT Fallback| Relay["Optional TURN Relay (P2P_TURN_SERVER)"]
 ```
 
 1. **UPnP / NAT-PMP IGD port forwarding**: `p2p` discovers local gateway routers with a short timeout and requests an external UDP mapping. If either peer's router supports this, that peer becomes Open NAT, making hole punching reliable even against a strict mobile NAT on the other side. The mapping is deleted on shutdown.
 2. **Unified dual-stack ICE UDP mux**: all ICE traffic multiplexes over a single bound socket instead of randomized ephemeral ports, and native IPv6 candidates are gathered alongside IPv4.
 3. **Port 443 STUN**: includes a STUN server reachable on port 443 to get through firewalls that block non-standard UDP egress.
-4. **Optional TURN fallback**: for double-NAT-to-double-NAT cases with neither UPnP nor IPv6 available, a TURN relay can be configured via `PLAYP2P_TURN_SERVER`, `PLAYP2P_TURN_USER`, `PLAYP2P_TURN_PASS`.
+4. **Optional TURN fallback**: for double-NAT-to-double-NAT cases with neither UPnP nor IPv6 available, a TURN relay can be configured via `P2P_TURN_SERVER`, `P2P_TURN_USER`, `P2P_TURN_PASS`.
 
 ---
 

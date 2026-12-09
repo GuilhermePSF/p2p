@@ -2,8 +2,8 @@ package tunnel
 
 import (
 	"context"
-	"playp2p/internal/logger"
-	"playp2p/internal/metrics"
+	"github.com/GuilhermePSF/p2p/internal/logger"
+	"github.com/GuilhermePSF/p2p/internal/metrics"
 )
 
 // TunnelPeer represents a WebRTC tunnel peer (either Host or Client).

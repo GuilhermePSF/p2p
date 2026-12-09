@@ -9,7 +9,7 @@ import (
 
 	"github.com/huin/goupnp"
 	"github.com/huin/goupnp/dcps/internetgateway1"
-	"playp2p/internal/logger"
+	"github.com/GuilhermePSF/p2p/internal/logger"
 )
 
 // upnpClient represents a generic interface for UPnP WAN connection services.

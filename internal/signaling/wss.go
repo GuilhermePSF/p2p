@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"playp2p/internal/logger"
-	"playp2p/internal/protocol"
+	"github.com/GuilhermePSF/p2p/internal/logger"
+	"github.com/GuilhermePSF/p2p/internal/protocol"
 )
 
 // DefaultWssEndpoints provides resilient, publicly available HTTPS/WSS pubsub endpoints
@@ -66,7 +66,7 @@ func NewCustomWssRendezvous(endpoints []string, log *logger.Logger) *WssRendezvo
 
 // deriveTopic converts a room code and role into a cryptographically unguessable, deterministic topic.
 func deriveTopic(roomCode, role string) string {
-	raw := fmt.Sprintf("playp2p-v1-%s-%s", strings.ToUpper(strings.TrimSpace(roomCode)), role)
+	raw := fmt.Sprintf("p2p-v1-%s-%s", strings.ToUpper(strings.TrimSpace(roomCode)), role)
 	h := sha256.Sum256([]byte(raw))
 	return fmt.Sprintf("p2p-%x-%s", h[:14], role[:1])
 }

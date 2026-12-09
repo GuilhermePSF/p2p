@@ -13,7 +13,7 @@ import (
 	"github.com/anacrolix/dht/v2/krpc"
 	analog "github.com/anacrolix/log"
 	"github.com/anacrolix/torrent/bencode"
-	"playp2p/internal/logger"
+	"github.com/GuilhermePSF/p2p/internal/logger"
 )
 
 func init() {

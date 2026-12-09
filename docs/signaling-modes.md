@@ -56,4 +56,4 @@ Regardless of which signaling tier resolved the offer/answer, the actual connect
 1. **STUN public IP discovery**: both peers query public STUN servers for their observed public IP:port. No tunnel traffic flows through STUN.
 2. **Mutual hole punching**: both peers send UDP packets to each other's discovered endpoints, opening stateful NAT mappings.
 3. **Direct DataChannel handshake**: once packets get through, DTLS/SCTP establishes the encrypted data channel.
-4. **No relay by default**: `p2p` only uses a TURN relay if one is explicitly configured via `PLAYP2P_TURN_SERVER` for double-NAT cases; otherwise, 100% of traffic travels directly between peers.
+4. **No relay by default**: `p2p` only uses a TURN relay if one is explicitly configured via `P2P_TURN_SERVER` for double-NAT cases; otherwise, 100% of traffic travels directly between peers.

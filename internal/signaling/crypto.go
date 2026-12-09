@@ -11,13 +11,13 @@ import (
 	"io"
 	"strings"
 
-	"playp2p/internal/protocol"
+	"github.com/GuilhermePSF/p2p/internal/protocol"
 )
 
 // DeriveRoomKeys returns a deterministic Ed25519 keypair and public key bytes from a human-readable room code.
 func DeriveRoomKeys(roomCode string) (ed25519.PrivateKey, [32]byte) {
 	clean := strings.ToUpper(strings.TrimSpace(roomCode))
-	seed := sha256.Sum256([]byte("playp2p:v1:room:" + clean))
+	seed := sha256.Sum256([]byte("p2p:v1:room:" + clean))
 	privKey := ed25519.NewKeyFromSeed(seed[:])
 	pubKey := privKey.Public().(ed25519.PublicKey)
 	var pub32 [32]byte
@@ -29,7 +29,7 @@ func DeriveRoomKeys(roomCode string) (ed25519.PrivateKey, [32]byte) {
 // An empty password still yields a room-only key, keeping zero-password rooms working.
 func sessionKey(roomCode, password string) [32]byte {
 	clean := strings.ToUpper(strings.TrimSpace(roomCode))
-	return sha256.Sum256([]byte("playp2p:v1:dht-payload:" + clean + ":" + password))
+	return sha256.Sum256([]byte("p2p:v1:dht-payload:" + clean + ":" + password))
 }
 
 // PackDHTToken serializes and encrypts a token into an ultra-compact binary payload fitting well within BEP 44's 1000-byte limit.

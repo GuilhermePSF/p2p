@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// KillOtherInstances terminates all other running playp2p.exe processes except this one.
+// KillOtherInstances terminates all other running p2p.exe processes except this one.
 func KillOtherInstances() {
 	myPid := os.Getpid()
 	binName := filepath.Base(os.Args[0])
@@ -19,7 +19,7 @@ func KillOtherInstances() {
 	}
 	filter := fmt.Sprintf("PID ne %d", myPid)
 	_ = exec.Command("taskkill", "/F", "/FI", filter, "/IM", binName, "/T").Run()
-	if !strings.EqualFold(binName, "playp2p.exe") {
-		_ = exec.Command("taskkill", "/F", "/FI", filter, "/IM", "playp2p.exe", "/T").Run()
+	if !strings.EqualFold(binName, "p2p.exe") {
+		_ = exec.Command("taskkill", "/F", "/FI", filter, "/IM", "p2p.exe", "/T").Run()
 	}
 }

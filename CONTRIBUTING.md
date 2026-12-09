@@ -1,6 +1,6 @@
-# Contributing to playp2p
+# Contributing to p2p
 
-Thank you for your interest in improving `playp2p`. This document outlines the standards, philosophy, and contribution guidelines for the project.
+Thank you for your interest in improving `p2p`. This document outlines the standards, philosophy, and contribution guidelines for the project.
 
 ---
 
@@ -31,7 +31,7 @@ We maintain a strict and uncompromising stance regarding automated code generati
 
 ## 2. Reporting Security Vulnerabilities
 
-`playp2p` establishes direct network tunnels across NAT boundaries and leverages the public BitTorrent DHT for decentralized signaling. Vulnerability hunting and security audits are warmly welcomed and strongly encouraged.
+`p2p` establishes direct network tunnels across NAT boundaries and leverages the public BitTorrent DHT for decentralized signaling. Vulnerability hunting and security audits are warmly welcomed and strongly encouraged.
 
 When reporting a security issue or vulnerability (e.g., denial of service, memory exhaustion, packet injection, encryption bypass, or DHT manipulation):
 

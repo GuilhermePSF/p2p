@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"github.com/anacrolix/dht/v2/krpc"
-	"playp2p/internal/logger"
-	"playp2p/internal/signaling"
-	"playp2p/internal/tunnel"
+	"github.com/GuilhermePSF/p2p/internal/logger"
+	"github.com/GuilhermePSF/p2p/internal/signaling"
+	"github.com/GuilhermePSF/p2p/internal/tunnel"
 )
 
 func TestDHT_RoomKeysDeterminism(t *testing.T) {

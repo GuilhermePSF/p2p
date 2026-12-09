@@ -8,11 +8,11 @@ import (
 	"sync"
 	"time"
 
-	"playp2p/internal/logger"
-	"playp2p/internal/metrics"
-	"playp2p/internal/signaling"
-	"playp2p/internal/sys"
-	"playp2p/internal/tunnel"
+	"github.com/GuilhermePSF/p2p/internal/logger"
+	"github.com/GuilhermePSF/p2p/internal/metrics"
+	"github.com/GuilhermePSF/p2p/internal/signaling"
+	"github.com/GuilhermePSF/p2p/internal/sys"
+	"github.com/GuilhermePSF/p2p/internal/tunnel"
 )
 
 // HostConfig holds parameters for hosting a P2P tunnel.

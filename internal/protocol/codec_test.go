@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/pion/webrtc/v4"
-	"playp2p/internal/protocol"
-	"playp2p/internal/tunnel"
+	"github.com/GuilhermePSF/p2p/internal/protocol"
+	"github.com/GuilhermePSF/p2p/internal/tunnel"
 )
 
 func TestTokenCodec(t *testing.T) {

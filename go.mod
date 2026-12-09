@@ -1,6 +1,6 @@
-module playp2p
+module github.com/GuilhermePSF/p2p
 
-go 1.26.7
+go 1.24.0
 
 require (
 	fyne.io/fyne/v2 v2.8.4

@@ -11,8 +11,8 @@ import (
 
 	"github.com/atotto/clipboard"
 
-	"playp2p/internal/facade"
-	"playp2p/internal/signaling"
+	"github.com/GuilhermePSF/p2p/internal/facade"
+	"github.com/GuilhermePSF/p2p/internal/signaling"
 )
 
 // newHostForm builds the "host" panel. On success it just calls engine.Host;

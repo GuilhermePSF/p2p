@@ -7,7 +7,7 @@ Decentralized peer-to-peer TCP tunnel bridge. No relays, no servers, no VPN.
 - [SECURITY.md](SECURITY.md) — security model
 - [CONTRIBUTING.md](CONTRIBUTING.md) — contributing
 - [docs/](docs/) — architecture, signaling modes, troubleshooting
-- [guilhermepsf.github.io/playp2p](https://guilhermepsf.github.io/playp2p) — full documentation site
+- [guilhermepsf.github.io/p2p](https://guilhermepsf.github.io/p2p) — full documentation site
 
 ## License
 

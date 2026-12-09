@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/pion/webrtc/v4"
-	"playp2p/internal/metrics"
+	"github.com/GuilhermePSF/p2p/internal/metrics"
 )
 
 const (

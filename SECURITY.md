@@ -2,7 +2,7 @@
 
 ## Project Disclaimer
 
-playp2p is a personal project built to learn networking, distributed hash tables, and Go.
+p2p is a personal project built to learn networking, distributed hash tables, and Go.
 
 Traffic is encrypted with WebRTC (DTLS/SCTP) and DHT payloads use AES-256-GCM, but opening network tunnels between machines always carries risk.
 

@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/pion/webrtc/v4"
-	"playp2p/internal/logger"
-	"playp2p/internal/metrics"
-	"playp2p/internal/protocol"
+	"github.com/GuilhermePSF/p2p/internal/logger"
+	"github.com/GuilhermePSF/p2p/internal/metrics"
+	"github.com/GuilhermePSF/p2p/internal/protocol"
 )
 
 // HostPeer manages the host-side P2P WebRTC session and bridges incoming player streams to the local game.
