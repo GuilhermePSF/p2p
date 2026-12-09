@@ -18,7 +18,7 @@ import (
 // newHostForm builds the "host" panel. On success it just calls engine.Host;
 // the status view picks up the resulting state_changed event on its own, so
 // this view doesn't need to know what happens next.
-func newHostForm(w fyne.Window, engine facade.Engine) fyne.CanvasObject {
+func newHostForm(w fyne.Window, engine facade.Engine, winCtx context.Context) fyne.CanvasObject {
 	portEntry := widget.NewEntry()
 	portEntry.SetText("8080")
 	roomEntry := widget.NewEntry()
@@ -41,12 +41,15 @@ func newHostForm(w fyne.Window, engine facade.Engine) fyne.CanvasObject {
 		password := passEntry.Text
 
 		go func() {
-			st, err := engine.Host(context.Background(), facade.HostConfig{
+			st, err := engine.Host(winCtx, facade.HostConfig{
 				TargetPort: port,
 				RoomCode:   room,
 				Password:   password,
 			})
 			fyne.Do(func() {
+				if winCtx.Err() != nil {
+					return
+				}
 				if err != nil {
 					dialog.ShowError(err, w)
 					return

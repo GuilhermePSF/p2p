@@ -98,7 +98,9 @@ func (r *RoomSignaler) PublishOffer(ctx context.Context, roomCode, password, off
 	r.mu.Unlock()
 
 	// 2. Store in local filesystem rendezvous for instant same-PC discovery
-	writeLocalRendezvous(clean, "offer", offerToken)
+	if err := writeLocalRendezvous(clean, "offer", offerToken); err != nil {
+		r.log.Debug("Failed to write local offer: %v", err)
+	}
 
 	// 3. Serialize and encrypt payload
 	payload, err := PackDHTToken(clean, password, offerToken)
@@ -191,6 +193,10 @@ func (r *RoomSignaler) WaitForAnswer(ctx context.Context, roomCode, password str
 		return "", err
 	}
 
+	// Create a cancellable context for all spawned goroutines
+	pollCtx, pollCancel := context.WithCancel(context.Background())
+	defer pollCancel()
+
 	// 1. Check in-memory cache
 	r.mu.Lock()
 	if ans, ok := r.localAnswers[clean]; ok && ans != "" {
@@ -247,6 +253,8 @@ func (r *RoomSignaler) WaitForAnswer(ctx context.Context, roomCode, password str
 		defer ticker.Stop()
 		for {
 			select {
+			case <-pollCtx.Done():
+				return
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
@@ -267,6 +275,8 @@ func (r *RoomSignaler) WaitForAnswer(ctx context.Context, roomCode, password str
 		iteration := 0
 		for {
 			select {
+			case <-pollCtx.Done():
+				return
 			case <-ctx.Done():
 				return
 			default:
@@ -292,6 +302,8 @@ func (r *RoomSignaler) WaitForAnswer(ctx context.Context, roomCode, password str
 			}
 
 			select {
+			case <-pollCtx.Done():
+				return
 			case <-ctx.Done():
 				return
 			case <-time.After(500 * time.Millisecond):
@@ -322,6 +334,10 @@ func (r *RoomSignaler) GetOffer(ctx context.Context, roomCode, password string, 
 	if err != nil {
 		return "", err
 	}
+
+	// Create a cancellable context for all spawned goroutines
+	pollCtx, pollCancel := context.WithCancel(context.Background())
+	defer pollCancel()
 
 	// 1. Check in-memory cache
 	r.mu.RLock()
@@ -374,6 +390,8 @@ func (r *RoomSignaler) GetOffer(ctx context.Context, roomCode, password string, 
 		defer ticker.Stop()
 		for {
 			select {
+			case <-pollCtx.Done():
+				return
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
@@ -394,6 +412,8 @@ func (r *RoomSignaler) GetOffer(ctx context.Context, roomCode, password string, 
 		iteration := 0
 		for {
 			select {
+			case <-pollCtx.Done():
+				return
 			case <-ctx.Done():
 				return
 			default:
@@ -419,6 +439,8 @@ func (r *RoomSignaler) GetOffer(ctx context.Context, roomCode, password string, 
 			}
 
 			select {
+			case <-pollCtx.Done():
+				return
 			case <-ctx.Done():
 				return
 			case <-time.After(500 * time.Millisecond):
@@ -464,7 +486,9 @@ func (r *RoomSignaler) PublishAnswer(ctx context.Context, roomCode, password, an
 	r.mu.Unlock()
 
 	// 2. Store in local machine rendezvous
-	writeLocalRendezvous(clean, "answer", answerToken)
+	if err := writeLocalRendezvous(clean, "answer", answerToken); err != nil {
+		r.log.Debug("Failed to write local answer: %v", err)
+	}
 
 	// 3. Serialize and encrypt payload
 	payload, err := PackDHTToken(clean, password, answerToken)

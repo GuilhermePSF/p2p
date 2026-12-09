@@ -21,6 +21,8 @@ func monitorSession(ctx context.Context, engine facade.Engine) {
 
 	for {
 		select {
+		case <-ctx.Done():
+			return
 		case <-sigCh:
 			_ = engine.Disconnect(context.Background())
 			fmt.Println("\nDisconnected. Session idle.")

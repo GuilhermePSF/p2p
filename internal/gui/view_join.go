@@ -15,7 +15,7 @@ import (
 
 // newJoinForm builds the "join" panel. Like newHostForm, it fires engine.Join
 // and lets the status view react to the resulting event stream.
-func newJoinForm(w fyne.Window, engine facade.Engine) fyne.CanvasObject {
+func newJoinForm(w fyne.Window, engine facade.Engine, winCtx context.Context) fyne.CanvasObject {
 	roomEntry := widget.NewEntry()
 	roomEntry.SetPlaceHolder("e.g. CRAFT-89")
 	portEntry := widget.NewEntry()
@@ -40,7 +40,7 @@ func newJoinForm(w fyne.Window, engine facade.Engine) fyne.CanvasObject {
 		fmt.Sscanf(portEntry.Text, "%d", &port)
 
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 65*time.Second)
+			ctx, cancel := context.WithTimeout(winCtx, 65*time.Second)
 			defer cancel()
 			st, err := engine.Join(ctx, facade.JoinConfig{
 				LocalPort: port,
@@ -49,6 +49,9 @@ func newJoinForm(w fyne.Window, engine facade.Engine) fyne.CanvasObject {
 				PeerIP:    peerEntry.Text,
 			})
 			fyne.Do(func() {
+				if winCtx.Err() != nil {
+					return
+				}
 				if err != nil {
 					dialog.ShowError(err, w)
 					return

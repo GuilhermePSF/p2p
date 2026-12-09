@@ -166,8 +166,12 @@ func (c *ClientPeer) acceptLoop(ln net.Listener) {
 		tcpConn, err := ln.Accept()
 		if err != nil {
 			c.mu.RLock()
-			ctx := c.session.Context()
+			session := c.session
 			c.mu.RUnlock()
+			if session == nil {
+				return
+			}
+			ctx := session.Context()
 			select {
 			case <-ctx.Done():
 				return

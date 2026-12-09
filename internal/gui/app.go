@@ -2,6 +2,8 @@ package gui
 
 import (
 	"context"
+	"sync"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
@@ -19,17 +21,22 @@ func Run(engine facade.Engine) error {
 	w := a.NewWindow("Play2P")
 	w.Resize(fyne.NewSize(440, 360))
 
+	// Create a cancellable context for the window; cancel on close.
+	winCtx, cancelWin := context.WithCancel(context.Background())
+
 	status := newStatusView()
 	action := container.NewVBox()
+
+	var disconnectWg sync.WaitGroup
 
 	showChooser := func() {
 		var hostBtn, joinBtn *widget.Button
 		hostBtn = widget.NewButton("Host", func() {
-			action.Objects = []fyne.CanvasObject{newHostForm(w, engine)}
+			action.Objects = []fyne.CanvasObject{newHostForm(w, engine, winCtx)}
 			action.Refresh()
 		})
 		joinBtn = widget.NewButton("Join", func() {
-			action.Objects = []fyne.CanvasObject{newJoinForm(w, engine)}
+			action.Objects = []fyne.CanvasObject{newJoinForm(w, engine, winCtx)}
 			action.Refresh()
 		})
 		action.Objects = []fyne.CanvasObject{hostBtn, joinBtn}
@@ -37,10 +44,16 @@ func Run(engine facade.Engine) error {
 	}
 
 	disconnectBtn := widget.NewButton("Disconnect", func() {
-		go func() { _ = engine.Disconnect(context.Background()) }()
+		disconnectWg.Add(1)
+		go func() {
+			defer disconnectWg.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = engine.Disconnect(ctx)
+		}()
 	})
 
-	unsub := subscribe(engine, func(st facade.SessionState) {
+	unsub, done := subscribe(engine, func(st facade.SessionState) {
 		status.update(st)
 		if st.Mode == "idle" {
 			showChooser()
@@ -52,7 +65,14 @@ func Run(engine facade.Engine) error {
 
 	w.SetContent(container.NewVBox(status.root, widget.NewSeparator(), action))
 	w.SetOnClosed(func() {
+		cancelWin()
 		unsub()
+		// Wait for subscribe goroutine to exit.
+		select {
+		case <-done:
+		case <-time.After(1 * time.Second):
+		}
+		disconnectWg.Wait()
 		_ = engine.Shutdown(false)
 	})
 

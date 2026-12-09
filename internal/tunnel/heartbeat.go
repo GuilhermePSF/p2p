@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -33,6 +34,7 @@ func StartHeartbeatWithTimeout(ctx context.Context, dc *webrtc.DataChannel, stat
 	var lastPongNano atomic.Int64
 	lastPongNano.Store(time.Now().UnixNano())
 	var timeoutFired atomic.Bool
+	var pongMu sync.Mutex
 
 	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
 		text := string(msg.Data)
@@ -45,8 +47,10 @@ func StartHeartbeatWithTimeout(ctx context.Context, dc *webrtc.DataChannel, stat
 			if sentUnix > 0 {
 				rtt := time.Since(time.Unix(0, sentUnix)).Milliseconds()
 				stats.SetPing(rtt)
+				pongMu.Lock()
 				lastPongNano.Store(time.Now().UnixNano())
 				timeoutFired.Store(false)
+				pongMu.Unlock()
 			}
 		}
 	})
@@ -58,7 +62,10 @@ func StartHeartbeatWithTimeout(ctx context.Context, dc *webrtc.DataChannel, stat
 		case <-ticker.C:
 			now := time.Now()
 			// Check deadman switch: if no PONG received within HeartbeatTimeout, flag packet loss/unresponsive
-			if time.Since(time.Unix(0, lastPongNano.Load())) > HeartbeatTimeout {
+			pongMu.Lock()
+			elapsed := time.Since(time.Unix(0, lastPongNano.Load()))
+			pongMu.Unlock()
+			if elapsed > HeartbeatTimeout {
 				stats.SetPing(-1)
 				if onTimeout != nil && !timeoutFired.Swap(true) {
 					onTimeout()

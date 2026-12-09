@@ -18,15 +18,20 @@ func rendezvousDir() string {
 }
 
 // writeLocalRendezvous writes an offer/answer token to the local filesystem for fast same-PC discovery.
-func writeLocalRendezvous(roomCode, itemType, token string) {
+func writeLocalRendezvous(roomCode, itemType, token string) error {
 	clean, err := SanitizeRoomCode(roomCode)
 	if err != nil {
-		return
+		return fmt.Errorf("sanitize room code: %w", err)
 	}
 	dir := rendezvousDir()
-	_ = os.MkdirAll(dir, 0700)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return fmt.Errorf("mkdir rendezvous dir: %w", err)
+	}
 	filename := filepath.Join(dir, fmt.Sprintf("%s.%s", clean, itemType))
-	_ = os.WriteFile(filename, []byte(token), 0600)
+	if err := os.WriteFile(filename, []byte(token), 0600); err != nil {
+		return fmt.Errorf("write rendezvous file: %w", err)
+	}
+	return nil
 }
 
 // readLocalRendezvous reads an offer/answer token from the local filesystem.

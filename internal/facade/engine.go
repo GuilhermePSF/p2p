@@ -84,6 +84,7 @@ type defaultEngine struct {
 	dhtSignaler *signaling.RoomSignaler
 	state       SessionState
 	password    string
+	generation  int64
 
 	subsMu sync.Mutex
 	subs   map[chan Event]struct{}
@@ -253,6 +254,14 @@ func (e *defaultEngine) Host(ctx context.Context, cfg HostConfig) (*SessionState
 				continue
 			}
 
+			// Re-acquire lock and verify hostPeer hasn't been replaced/closed
+			e.mu.Lock()
+			if e.hostPeer != peer {
+				e.mu.Unlock()
+				return
+			}
+			e.mu.Unlock()
+
 			if err := peer.ConnectRemoteAnswer(ans); err != nil {
 				e.log.Warn("Applying answer notice: %v", err)
 			} else {
@@ -287,6 +296,7 @@ func (e *defaultEngine) Join(ctx context.Context, cfg JoinConfig) (*SessionState
 		return nil, fmt.Errorf("daemon is currently hosting room [%s]. Disconnect first or use a separate daemon instance", e.state.Room)
 	}
 	e.cleanupLocked()
+	joinGeneration := e.generation
 
 	signaler, err := e.getDHTSignalerLocked()
 	if err != nil {
@@ -330,6 +340,12 @@ func (e *defaultEngine) Join(ctx context.Context, cfg JoinConfig) (*SessionState
 	joinCtx, cancelJoin := context.WithCancel(context.Background())
 
 	e.mu.Lock()
+	// Verify generation hasn't changed (concurrent Disconnect didn't occur)
+	if e.generation != joinGeneration {
+		e.mu.Unlock()
+		cancelJoin()
+		return nil, fmt.Errorf("join operation cancelled: engine state changed during offer retrieval")
+	}
 	e.cancelJoin = cancelJoin
 	cp := tunnel.NewClientPeer(tunnel.ClientConfig{
 		LocalPort:  port,
@@ -382,6 +398,7 @@ func (e *defaultEngine) Disconnect(ctx context.Context) error {
 }
 
 func (e *defaultEngine) cleanupLocked() {
+	e.generation++
 	if e.cancelHost != nil {
 		e.cancelHost()
 		e.cancelHost = nil
@@ -420,9 +437,14 @@ func (e *defaultEngine) Subscribe() (<-chan Event, func()) {
 
 	unsub := func() {
 		e.subsMu.Lock()
-		delete(e.subs, ch)
+		_, exists := e.subs[ch]
+		if exists {
+			delete(e.subs, ch)
+		}
 		e.subsMu.Unlock()
-		close(ch)
+		if exists {
+			close(ch)
+		}
 	}
 
 	return ch, unsub
@@ -433,11 +455,18 @@ func (e *defaultEngine) broadcast(ev Event) {
 	defer e.subsMu.Unlock()
 
 	for ch := range e.subs {
-		select {
-		case ch <- ev:
-		default:
-			// Non-blocking drop if consumer buffer is saturated
-		}
+		func() {
+			defer func() {
+				if recover() != nil {
+					// Channel was closed; skip this subscriber
+				}
+			}()
+			select {
+			case ch <- ev:
+			default:
+				// Non-blocking drop if consumer buffer is saturated
+			}
+		}()
 	}
 }
 

@@ -81,16 +81,19 @@ func PipeDataChannelWithInitial(ctx context.Context, tcpConn net.Conn, dc *webrt
 	var (
 		dataChClosed atomic.Bool
 		dataChOnce   sync.Once
+		dataChMu     sync.Mutex
 	)
 	closeDataCh := func() {
+		dataChMu.Lock()
 		dataChOnce.Do(func() {
 			dataChClosed.Store(true)
 			close(dataCh)
 		})
+		dataChMu.Unlock()
 	}
 
 	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
-		if len(msg.Data) == 0 || dataChClosed.Load() {
+		if len(msg.Data) == 0 {
 			return
 		}
 		dataCopy := make([]byte, len(msg.Data))
@@ -100,6 +103,12 @@ func PipeDataChannelWithInitial(ctx context.Context, tcpConn net.Conn, dc *webrt
 			_ = recover() // Catch rare send on closed channel if closed concurrently
 		}()
 
+		dataChMu.Lock()
+		if dataChClosed.Load() {
+			dataChMu.Unlock()
+			return
+		}
+
 		select {
 		case dataCh <- dataCopy:
 		case <-ctx.Done():
@@ -108,6 +117,7 @@ func PipeDataChannelWithInitial(ctx context.Context, tcpConn net.Conn, dc *webrt
 			// the connection is hung. Close cleanly rather than corrupting the stream.
 			closeBoth()
 		}
+		dataChMu.Unlock()
 	})
 
 	dc.OnClose(func() {
@@ -187,6 +197,7 @@ func PipeDataChannelWithInitial(ctx context.Context, tcpConn net.Conn, dc *webrt
 		if n > 0 {
 			sendErr := dc.Send(buf[:n])
 			if sendErr != nil {
+				closeDataCh()
 				return
 			}
 			if stats != nil {

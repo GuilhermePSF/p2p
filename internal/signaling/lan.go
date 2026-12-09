@@ -256,28 +256,36 @@ func (lr *LanRendezvous) handleIncomingQuery(room string, src *net.UDPAddr) {
 }
 
 func (lr *LanRendezvous) sendBroadcast(data []byte) {
-	if lr.sendConn == nil {
+	lr.mu.RLock()
+	conn := lr.sendConn
+	lr.mu.RUnlock()
+
+	if conn == nil {
 		return
 	}
 
 	// 1. Multicast group
 	mAddr := &net.UDPAddr{IP: net.ParseIP(lanMulticastIP), Port: lr.port}
-	_, _ = lr.sendConn.WriteToUDP(data, mAddr)
+	_, _ = conn.WriteToUDP(data, mAddr)
 
 	// 2. Loopback local delivery
 	loopAddr := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: lr.port}
-	_, _ = lr.sendConn.WriteToUDP(data, loopAddr)
+	_, _ = conn.WriteToUDP(data, loopAddr)
 
 	// 3. Subnet broadcast addresses
 	for _, bcast := range lr.broadcastIPs {
 		dst := &net.UDPAddr{IP: bcast, Port: lr.port}
-		_, _ = lr.sendConn.WriteToUDP(data, dst)
+		_, _ = conn.WriteToUDP(data, dst)
 	}
 }
 
 func (lr *LanRendezvous) sendDirect(data []byte, dst *net.UDPAddr) {
-	if lr.sendConn != nil && dst != nil {
-		_, _ = lr.sendConn.WriteToUDP(data, dst)
+	lr.mu.RLock()
+	conn := lr.sendConn
+	lr.mu.RUnlock()
+
+	if conn != nil && dst != nil {
+		_, _ = conn.WriteToUDP(data, dst)
 	}
 }
 

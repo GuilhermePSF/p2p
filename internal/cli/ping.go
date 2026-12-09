@@ -33,7 +33,7 @@ func newPingCmd() *cobra.Command {
 				fmt.Printf("Room [%s] not found on the network (latency: %d ms)\n", roomCode, latencyMs)
 				fmt.Printf("  Detail: %v\n", err)
 				fmt.Println("  Ensure the host is online and running 'p2p host'.")
-				return nil
+				return err
 			}
 
 			if active {

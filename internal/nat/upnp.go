@@ -50,6 +50,13 @@ func (m *PortMapper) ForwardPort(parentCtx context.Context, port int) error {
 		return fmt.Errorf("invalid port number: %d", port)
 	}
 
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return fmt.Errorf("port mapper already closed")
+	}
+	m.mu.Unlock()
+
 	ctx, cancel := context.WithTimeout(parentCtx, 2500*time.Millisecond)
 	defer cancel()
 
@@ -167,7 +174,9 @@ func (m *PortMapper) Close() {
 	defer cancel()
 
 	for _, client := range clients {
-		_ = client.DeletePortMappingCtx(ctx, "", port, "UDP")
+		if err := client.DeletePortMappingCtx(ctx, "", port, "UDP"); err != nil {
+			m.log.Debug("UPnP: Failed to delete port mapping for port %d: %v", port, err)
+		}
 	}
 	m.log.Debug("UPnP: Port mappings released cleanly.")
 }
