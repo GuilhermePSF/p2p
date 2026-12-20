@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -36,13 +35,9 @@ func SanitizeRoomCode(roomCode string) (string, error) {
 		return "", errors.New("room code too long (max 32 characters)")
 	}
 	for _, c := range clean {
-		if !((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+		if (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' && c != '_' {
 			return "", errors.New("invalid character in room code (only A-Z, 0-9, -, _ allowed)")
 		}
-	}
-	base := filepath.Base(clean)
-	if base == "." || base == "/" || base == "\\" || base != clean {
-		return "", errors.New("invalid room code path structure")
 	}
 	return clean, nil
 }

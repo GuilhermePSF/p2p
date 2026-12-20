@@ -6,39 +6,48 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strings"
+	"time"
 
 	"github.com/GuilhermePSF/p2p/internal/protocol"
 )
 
-// DeriveRoomKeys returns a deterministic Ed25519 keypair and public key bytes from a human-readable room code.
-func DeriveRoomKeys(roomCode string) (ed25519.PrivateKey, [32]byte) {
+const (
+	timestampBytes    = 8
+	maxClockSkew      = 1 * time.Minute
+	wssEnvelopePrefix = "P2P-WSS-1:"
+)
+
+// DeriveRoomKeys returns a deterministic Ed25519 keypair and public key bytes from a room code.
+func DeriveRoomKeys(roomCode string) (privKey ed25519.PrivateKey, pub32 [32]byte) {
 	clean := strings.ToUpper(strings.TrimSpace(roomCode))
 	seed := sha256.Sum256([]byte("p2p:v1:room:" + clean))
-	privKey := ed25519.NewKeyFromSeed(seed[:])
-	pubKey := privKey.Public().(ed25519.PublicKey)
-	var pub32 [32]byte
-	copy(pub32[:], pubKey)
+	privKey = ed25519.NewKeyFromSeed(seed[:])
+	if pub, ok := privKey.Public().(ed25519.PublicKey); ok {
+		copy(pub32[:], pub)
+	}
 	return privKey, pub32
 }
 
-// sessionKey derives the payload encryption key from room code and optional password.
-// An empty password still yields a room-only key, keeping zero-password rooms working.
+// sessionKey derives the AES-256-GCM key from the room code and optional password.
 func sessionKey(roomCode, password string) [32]byte {
 	clean := strings.ToUpper(strings.TrimSpace(roomCode))
 	return sha256.Sum256([]byte("p2p:v1:dht-payload:" + clean + ":" + password))
 }
 
-// PackDHTToken serializes and encrypts a token into an ultra-compact binary payload fitting well within BEP 44's 1000-byte limit.
-// password is optional; when set, it gates decryption so knowing the room code alone is not enough.
-func PackDHTToken(roomCode, password, token string) ([]byte, error) {
-	typeByte, compressed, err := protocol.TokenToCompressedBytes(token)
+// SealToken compresses, timestamps, and encrypts a token into a single authenticated format
+// shared across LAN, WSS, and DHT: typeByte (1) || nonce (12) || GCM(ts_be_8 || body, aad=[typeByte]).
+func SealToken(roomCode, password, token string, now time.Time) ([]byte, error) {
+	typeByte, body, err := protocol.TokenToCompressedBytes(token)
 	if err != nil {
 		typeByte = 0x00
-		compressed = []byte(token)
+		body = []byte(token)
 	}
 
 	key := sessionKey(roomCode, password)
@@ -56,19 +65,24 @@ func PackDHTToken(roomCode, password, token string) ([]byte, error) {
 		return nil, fmt.Errorf("nonce gen: %w", err)
 	}
 
-	encrypted := gcm.Seal(nil, nonce, compressed, nil)
-	result := make([]byte, 1+len(nonce)+len(encrypted))
-	result[0] = typeByte
-	copy(result[1:], nonce)
-	copy(result[1+len(nonce):], encrypted)
-	return result, nil
+	plaintext := make([]byte, timestampBytes+len(body))
+	unixSec := max(now.Unix(), 0)
+	binary.BigEndian.PutUint64(plaintext[:timestampBytes], uint64(unixSec))
+	copy(plaintext[timestampBytes:], body)
+
+	sealed := gcm.Seal(nil, nonce, plaintext, []byte{typeByte})
+	out := make([]byte, 1+len(nonce)+len(sealed))
+	out[0] = typeByte
+	copy(out[1:], nonce)
+	copy(out[1+len(nonce):], sealed)
+	return out, nil
 }
 
-// UnpackDHTToken decrypts and reconstructs a token from its binary DHT representation.
-// password must match what the publisher used, or decryption fails (authentication).
-func UnpackDHTToken(roomCode, password string, data []byte) (string, error) {
+// OpenToken authenticates, decrypts, and validates freshness and prefix of a sealed token.
+// When maxAge > 0, expired timestamps or far-future timestamps (> maxClockSkew) are rejected.
+func OpenToken(roomCode, password string, data []byte, expectedPrefix string, maxAge time.Duration, now time.Time) (string, error) {
 	if len(data) < 1 {
-		return "", errors.New("dht data empty")
+		return "", errors.New("payload empty")
 	}
 	typeByte := data[0]
 
@@ -84,19 +98,62 @@ func UnpackDHTToken(roomCode, password string, data []byte) (string, error) {
 
 	nonceSize := gcm.NonceSize()
 	if len(data) < 1+nonceSize {
-		return "", errors.New("dht data too short for nonce")
+		return "", errors.New("payload too short for nonce")
 	}
 
-	nonce := data[1 : 1+nonceSize]
-	ciphertext := data[1+nonceSize:]
-
-	compressed, err := gcm.Open(nil, nonce, ciphertext, nil)
+	plaintext, err := gcm.Open(nil, data[1:1+nonceSize], data[1+nonceSize:], []byte{typeByte})
 	if err != nil {
-		return "", fmt.Errorf("decrypt dht payload: %w", err)
+		return "", fmt.Errorf("decrypt payload: %w", err)
+	}
+	if len(plaintext) < timestampBytes {
+		return "", errors.New("payload missing timestamp")
 	}
 
-	if typeByte == 0x00 {
-		return string(compressed), nil
+	if maxAge > 0 {
+		rawTS := binary.BigEndian.Uint64(plaintext[:timestampBytes])
+		if rawTS > math.MaxInt64 {
+			return "", errors.New("token timestamp out of range")
+		}
+		ts := int64(rawTS)
+		age := now.Sub(time.Unix(ts, 0))
+		if age > maxAge {
+			return "", errors.New("token expired")
+		}
+		if age < -maxClockSkew {
+			return "", errors.New("token timestamp too far in future")
+		}
 	}
-	return protocol.CompressedBytesToToken(typeByte, compressed), nil
+
+	body := plaintext[timestampBytes:]
+	var token string
+	if typeByte == 0x00 {
+		token = string(body)
+	} else {
+		token = protocol.CompressedBytesToToken(typeByte, body)
+	}
+	if expectedPrefix != "" && !strings.HasPrefix(token, expectedPrefix) {
+		return "", errors.New("token prefix mismatch")
+	}
+	return token, nil
+}
+
+// SealWssEnvelope encodes a sealed token as a prefixed URL-safe ASCII string for ntfy.
+func SealWssEnvelope(roomCode, password, token string, now time.Time) (string, error) {
+	raw, err := SealToken(roomCode, password, token, now)
+	if err != nil {
+		return "", err
+	}
+	return wssEnvelopePrefix + base64.RawURLEncoding.EncodeToString(raw), nil
+}
+
+// OpenWssEnvelope decodes and validates a prefixed WSS envelope.
+func OpenWssEnvelope(roomCode, password, envelope, expectedPrefix string, maxAge time.Duration, now time.Time) (string, error) {
+	if !strings.HasPrefix(envelope, wssEnvelopePrefix) {
+		return "", errors.New("invalid wss envelope prefix")
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(envelope, wssEnvelopePrefix))
+	if err != nil {
+		return "", fmt.Errorf("decode wss envelope: %w", err)
+	}
+	return OpenToken(roomCode, password, raw, expectedPrefix, maxAge, now)
 }

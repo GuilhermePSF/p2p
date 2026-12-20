@@ -1,11 +1,10 @@
-// Package signaling implements multi-tier peer discovery and SDP token rendezvous.
+// Package signaling implements peer discovery and encrypted SDP token rendezvous.
 //
-// Discovery tiers:
-//  1. BitTorrent Mainline DHT (anacrolix/dht): decentralized, zero-server rendezvous using BEP 44.
-//  2. HTTPS/WSS fallback (e.g. ntfy.sh): instant pub/sub rendezvous for restricted firewall environments.
-//  3. LAN UDP broadcast: instantaneous local area network discovery without internet access.
+// RoomSignaler races three transports in parallel (first valid authenticated response wins):
+//  1. LAN / Wi-Fi (UDP multicast, subnet broadcast, loopback, and optional --peer unicast).
+//  2. HTTPS / WSS mesh (ntfy endpoints over TLS port 443).
+//  3. BitTorrent Mainline DHT (BEP 44 mutable items).
 //
-// Room codes:
-//   - Cryptographically random Crockford Base32 codes (e.g. "CRAFT-89") generated with system entropy.
-//   - Strict alphanumeric sanitization protects against directory traversal and token injection.
+// All transports share a single AES-256-GCM envelope with an authenticated Unix timestamp
+// (crypto.go) so room passwords protect every transport and stale sessions are rejected.
 package signaling

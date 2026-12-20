@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anacrolix/dht/v2/krpc"
 	"github.com/GuilhermePSF/p2p/internal/logger"
 	"github.com/GuilhermePSF/p2p/internal/signaling"
 	"github.com/GuilhermePSF/p2p/internal/tunnel"
+	"github.com/anacrolix/dht/v2/krpc"
 )
 
 func TestDHT_RoomKeysDeterminism(t *testing.T) {
@@ -114,28 +114,30 @@ func TestDHT_PackUnpack(t *testing.T) {
 		t.Fatalf("Init failed: %v", err)
 	}
 
-	packed, err := signaling.PackDHTToken(room, "", token)
+	packed, err := signaling.SealToken(room, "", token, time.Now())
 	if err != nil {
-		t.Fatalf("PackDHTToken: %v", err)
+		t.Fatalf("SealToken: %v", err)
 	}
 
 	if len(packed) > 900 {
 		t.Fatalf("packed token %d bytes exceeds safe BEP 44 limit (900)", len(packed))
 	}
 
-	unpacked, err := signaling.UnpackDHTToken(room, "", packed)
+	unpacked, err := signaling.OpenToken(room, "", packed, "P2P-OFFER-", 2*time.Minute, time.Now())
 	if err != nil {
-		t.Fatalf("UnpackDHTToken: %v", err)
+		t.Fatalf("OpenToken: %v", err)
 	}
 
 	if unpacked != token {
 		t.Fatalf("unpacked token mismatch")
 	}
 
-	// Unpacking with wrong room code must fail authentication
-	_, err = signaling.UnpackDHTToken("WRONG-9999", "", packed)
-	if err == nil {
+	// Unpacking with wrong room code or password must fail authentication
+	if _, err = signaling.OpenToken("WRONG-9999", "", packed, "P2P-OFFER-", 2*time.Minute, time.Now()); err == nil {
 		t.Fatalf("expected error unpacking with wrong room code, got nil")
+	}
+	if _, err = signaling.OpenToken(room, "wrong-pass", packed, "P2P-OFFER-", 2*time.Minute, time.Now()); err == nil {
+		t.Fatalf("expected error unpacking with wrong password, got nil")
 	}
 }
 
@@ -271,8 +273,8 @@ func TestDHT_LANDiscovery(t *testing.T) {
 	defer s2.Close()
 
 	room := "LANTEST-7788"
-	offerToken := "P2P-OFFER-LAN-SPEED-DISCOVERY-123"
-	answerToken := "P2P-ANSWER-LAN-SPEED-DISCOVERY-321"
+	offerToken := "P2P-OFFER-LAN-SPEED-DISCOVERY-1234"
+	answerToken := "P2P-ANSWER-LAN-SPEED-DISCOVERY-3214"
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

@@ -5,44 +5,37 @@ import (
 	"crypto/ed25519"
 	"fmt"
 	"net"
-	"strings"
+	"time"
 
+	"github.com/GuilhermePSF/p2p/internal/logger"
 	"github.com/anacrolix/dht/v2"
 	"github.com/anacrolix/dht/v2/bep44"
 	"github.com/anacrolix/dht/v2/exts/getput"
-	"github.com/anacrolix/dht/v2/krpc"
 	analog "github.com/anacrolix/log"
 	"github.com/anacrolix/torrent/bencode"
-	"github.com/GuilhermePSF/p2p/internal/logger"
 )
 
+const maxDHTTokenAge = 5 * time.Minute
+
 func init() {
-	// Silence raw DHT library stderr output so it does not corrupt the TUI or terminal canvas
+	// Silence raw DHT library stderr output so it does not corrupt the terminal UI.
 	analog.DefaultHandler = analog.DiscardHandler
 }
 
-// DHTConfig specifies initialization options for the DHT node.
-type Config struct {
-	Conn          net.PacketConn
-	Bootstrap     bool
-	StartingNodes []krpc.NodeInfo
-	Logger        *logger.Logger
-}
-
-// DHTNode wraps the BitTorrent Kademlia DHT server for BEP 44 mutable data indexing.
+// DHTNode wraps the BitTorrent Mainline Kademlia DHT for BEP 44 mutable items.
 type DHTNode struct {
 	server *dht.Server
 	conn   net.PacketConn
 	log    *logger.Logger
 }
 
-// NewDHTNode creates a new DHT node connected to the public BitTorrent Mainline DHT.
+// NewDHTNode creates a DHT node connected to the public BitTorrent Mainline DHT.
 func NewDHTNode(l *logger.Logger) (*DHTNode, error) {
 	if l == nil {
 		l = logger.DefaultLogger
 	}
-
-	conn, err := net.ListenPacket("udp4", "0.0.0.0:0")
+	lc := &net.ListenConfig{}
+	conn, err := lc.ListenPacket(context.Background(), "udp4", "0.0.0.0:0")
 	if err != nil {
 		return nil, fmt.Errorf("listen dht udp socket: %w", err)
 	}
@@ -55,69 +48,85 @@ func NewDHTNode(l *logger.Logger) (*DHTNode, error) {
 
 	server, err := dht.NewServer(cfg)
 	if err != nil {
-		_ = conn.Close()
+		if cerr := conn.Close(); cerr != nil {
+			l.Debug("DHT: Closing socket after init error: %v", cerr)
+		}
 		return nil, fmt.Errorf("init dht server: %w", err)
 	}
 
-	node := &DHTNode{
-		server: server,
-		conn:   conn,
-		log:    l,
-	}
-
-	// Bootstrap in background asynchronously without blocking
 	go func() {
 		l.Info("Bootstrapping into BitTorrent Mainline DHT network...")
-		stats, berr := server.Bootstrap()
-		if berr != nil {
-			l.Warn("DHT bootstrap notice: %v", berr)
-		} else {
-			l.Info("DHT bootstrap complete (%d addrs tried, %d responses, %d nodes in table)", stats.NumAddrsTried, stats.NumResponses, server.NumNodes())
+		stats, err := server.Bootstrap()
+		if err != nil {
+			l.Warn("DHT bootstrap notice: %v", err)
+			return
 		}
+		l.Info("DHT bootstrap complete (%d addrs tried, %d responses, %d nodes in table)", stats.NumAddrsTried, stats.NumResponses, server.NumNodes())
 	}()
 
-	return node, nil
+	return &DHTNode{server: server, conn: conn, log: l}, nil
 }
 
-// NewCustomDHTNode initializes a DHT node with custom socket configuration (ideal for unit testing).
-func NewCustomDHTNode(cfg Config) (*DHTNode, error) {
-	l := cfg.Logger
-	if l == nil {
-		l = logger.DefaultLogger
-	}
+func (n *DHTNode) name() string { return "DHT" }
 
-	conn := cfg.Conn
-	if conn == nil {
-		var err error
-		conn, err = net.ListenPacket("udp4", "127.0.0.1:0")
+func (n *DHTNode) publish(ctx context.Context, r role, room, password, token string, _ []string) error {
+	privKey, pub32 := DeriveRoomKeys(room)
+	salt := []byte(r.name)
+	target := bep44.MakeMutableTarget(pub32, salt)
+
+	n.log.Info("DHT: Announcing %s for room [%s]...", r.name, room)
+
+	putOnce := func(timeout time.Duration) {
+		payload, err := SealToken(room, password, token, time.Now())
 		if err != nil {
-			return nil, err
+			n.log.Debug("DHT: Failed to seal %s: %v", r.name, err)
+			return
+		}
+		pCtx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		if err := n.Put(pCtx, target, salt, payload, privKey); err != nil {
+			n.log.Warn("DHT put %s notice: %v", r.name, err)
 		}
 	}
 
-	dhtCfg := dht.NewDefaultServerConfig()
-	dhtCfg.Conn = conn
-	dhtCfg.NoSecurity = true
-
-	server, err := dht.NewServer(dhtCfg)
-	if err != nil {
-		_ = conn.Close()
-		return nil, err
-	}
-
-	for _, ni := range cfg.StartingNodes {
-		_ = server.AddNode(ni)
-	}
-
-	return &DHTNode{
-		server: server,
-		conn:   conn,
-		log:    l,
-	}, nil
+	go func() {
+		putOnce(10 * time.Second)
+		runBackoff(ctx, []time.Duration{1 * time.Second, 2 * time.Second, 4 * time.Second, 7 * time.Second, 10 * time.Second}, func() {
+			putOnce(12 * time.Second)
+		})
+	}()
+	return nil
 }
 
-// Put announces a mutable item under the room's public key with the specified salt.
-func (n *DHTNode) Put(ctx context.Context, target bep44.Target, salt []byte, payload []byte, privKey ed25519.PrivateKey) error {
+func (n *DHTNode) await(ctx context.Context, r role, room, password string, _ []string) (string, error) {
+	_, pub32 := DeriveRoomKeys(room)
+	salt := []byte(r.name)
+	target := bep44.MakeMutableTarget(pub32, salt)
+
+	for i := 0; ; i++ {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		timeout := 8 * time.Second
+		if i > 1 {
+			timeout = 15 * time.Second
+		}
+		qCtx, cancel := context.WithTimeout(ctx, timeout)
+		token, err := n.Get(qCtx, target, salt, room, password, r.prefix)
+		cancel()
+		if err == nil && token != "" {
+			return token, nil
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+}
+
+// Put announces a signed BEP 44 mutable item under the room's public key and salt.
+func (n *DHTNode) Put(ctx context.Context, target bep44.Target, salt, payload []byte, privKey ed25519.PrivateKey) error {
 	_, err := getput.Put(ctx, target, n.server, salt, func(seq int64) bep44.Put {
 		item, err := bep44.NewItem(payload, salt, seq+1, 0, privKey)
 		if err != nil {
@@ -129,37 +138,25 @@ func (n *DHTNode) Put(ctx context.Context, target bep44.Target, salt []byte, pay
 	return err
 }
 
-// Get queries the DHT for a mutable item and decodes the token.
+// Get fetches and decrypts a fresh, authenticated BEP 44 mutable item.
 func (n *DHTNode) Get(ctx context.Context, target bep44.Target, salt []byte, roomCode, password, expectedPrefix string) (string, error) {
 	res, _, err := getput.Get(ctx, target, n.server, nil, salt)
 	if err != nil {
 		return "", err
 	}
-	if len(res.V) == 0 {
+	var raw []byte
+	if err := bencode.Unmarshal(res.V, &raw); err != nil || len(raw) == 0 {
 		return "", ErrOfferNotFound
 	}
-
-	// Try unpacking binary encrypted payload
-	var raw []byte
-	if err := bencode.Unmarshal(res.V, &raw); err == nil && len(raw) > 0 {
-		if token, err := UnpackDHTToken(roomCode, password, raw); err == nil && strings.HasPrefix(token, expectedPrefix) {
-			return token, nil
-		}
+	token, err := OpenToken(roomCode, password, raw, expectedPrefix, maxDHTTokenAge, time.Now())
+	if err != nil {
+		return "", ErrOfferNotFound
 	}
-
-	// Fallback to legacy plain string
-	var str string
-	if err := bencode.Unmarshal(res.V, &str); err == nil && strings.HasPrefix(str, expectedPrefix) {
-		return str, nil
-	}
-
-	return "", ErrOfferNotFound
+	return token, nil
 }
 
 // Server returns the underlying anacrolix dht.Server instance.
-func (n *DHTNode) Server() *dht.Server {
-	return n.server
-}
+func (n *DHTNode) Server() *dht.Server { return n.server }
 
 // Addr returns the local UDP address of the DHT node.
 func (n *DHTNode) Addr() net.Addr {
@@ -169,13 +166,12 @@ func (n *DHTNode) Addr() net.Addr {
 	return nil
 }
 
-// Close gracefully closes the DHT node and UDP connection.
-func (n *DHTNode) Close() error {
+func (n *DHTNode) close() error {
 	if n.server != nil {
 		n.server.Close()
 	}
 	if n.conn != nil {
-		_ = n.conn.Close()
+		return n.conn.Close()
 	}
 	return nil
 }

@@ -13,14 +13,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gorilla/websocket"
 	"github.com/GuilhermePSF/p2p/internal/logger"
-	"github.com/GuilhermePSF/p2p/internal/protocol"
+	"github.com/gorilla/websocket"
 )
 
-// DefaultWssEndpoints provides resilient, publicly available HTTPS/WSS pubsub endpoints
-// operating over standard TLS port 443 across multiple geographical regions.
-// This bypasses restrictive firewalls that drop BitTorrent DHT and ensures sub-500ms global discovery.
+// DefaultWssEndpoints are public HTTPS/WSS pub/sub endpoints on TLS port 443.
 var DefaultWssEndpoints = []string{
 	"https://ntfy.envs.net",
 	"https://ntfy.adminforge.de",
@@ -28,25 +25,25 @@ var DefaultWssEndpoints = []string{
 	"https://ntfy.sh",
 }
 
-// WssRendezvous enables instantaneous, zero-configuration signaling over standard HTTPS/WSS (port 443).
-// It maps room codes to deterministic SHA-256 ephemeral topics with zero accounts,
-// zero passwords, and zero proprietary infrastructure, dropping discovery latency to < 500ms.
+const (
+	maxWssTokenAge = 2 * time.Minute
+	wssSinceParam  = "2m"
+)
+
+// WssRendezvous exchanges encrypted, timestamped signaling envelopes over HTTPS/WSS (port 443).
 type WssRendezvous struct {
-	endpoints    []string
-	log          *logger.Logger
-	httpClient   *http.Client
-	dialer       *websocket.Dialer
-	mu           sync.Mutex
-	activeOffers map[string]context.CancelFunc
-	closed       bool
+	endpoints  []string
+	log        *logger.Logger
+	httpClient *http.Client
+	dialer     *websocket.Dialer
 }
 
-// NewWssRendezvous initializes a new WssRendezvous engine with default endpoints.
+// NewWssRendezvous initializes a WssRendezvous using DefaultWssEndpoints.
 func NewWssRendezvous(log *logger.Logger) *WssRendezvous {
 	return NewCustomWssRendezvous(DefaultWssEndpoints, log)
 }
 
-// NewCustomWssRendezvous initializes a new WssRendezvous engine with custom endpoints.
+// NewCustomWssRendezvous initializes a WssRendezvous with custom endpoints.
 func NewCustomWssRendezvous(endpoints []string, log *logger.Logger) *WssRendezvous {
 	if log == nil {
 		log = logger.DefaultLogger
@@ -54,109 +51,105 @@ func NewCustomWssRendezvous(endpoints []string, log *logger.Logger) *WssRendezvo
 	if len(endpoints) == 0 {
 		endpoints = DefaultWssEndpoints
 	}
-
 	return &WssRendezvous{
-		endpoints:    endpoints,
-		log:          log,
-		httpClient:   &http.Client{Timeout: 5 * time.Second},
-		dialer:       &websocket.Dialer{HandshakeTimeout: 4 * time.Second},
-		activeOffers: make(map[string]context.CancelFunc),
+		endpoints:  endpoints,
+		log:        log,
+		httpClient: &http.Client{Timeout: 5 * time.Second},
+		dialer:     &websocket.Dialer{HandshakeTimeout: 4 * time.Second},
 	}
 }
 
-// deriveTopic converts a room code and role into a cryptographically unguessable, deterministic topic.
-func deriveTopic(roomCode, role string) string {
-	raw := fmt.Sprintf("p2p-v1-%s-%s", strings.ToUpper(strings.TrimSpace(roomCode)), role)
+func deriveTopic(roomCode, roleName string) string {
+	raw := fmt.Sprintf("p2p-v1-%s-%s", strings.ToUpper(strings.TrimSpace(roomCode)), roleName)
 	h := sha256.Sum256([]byte(raw))
-	return fmt.Sprintf("p2p-%x-%s", h[:14], role[:1])
+	return fmt.Sprintf("p2p-%x-%s", h[:14], roleName[:1])
 }
 
-// PublishOffer starts a background loop publishing the SDP offer to public WSS/HTTPS endpoints.
-func (w *WssRendezvous) PublishOffer(ctx context.Context, roomCode string, offerToken string) error {
-	w.mu.Lock()
-	if w.closed {
-		w.mu.Unlock()
-		return fmt.Errorf("wss rendezvous closed")
+func (w *WssRendezvous) name() string { return "WSS" }
+
+func (w *WssRendezvous) publish(ctx context.Context, r role, room, password, token string, _ []string) error {
+	clean := strings.ToUpper(strings.TrimSpace(room))
+	topic := deriveTopic(clean, r.name)
+	initial, err := SealWssEnvelope(clean, password, token, time.Now())
+	if err != nil {
+		return fmt.Errorf("seal wss %s: %w", r.name, err)
 	}
+	w.log.Info("WSS: Announcing %s on HTTPS/WSS mesh (Topic: %s)...", r.name, topic)
 
-	if cancel, exists := w.activeOffers[roomCode]; exists {
-		cancel()
+	if r.name == roleAnswer.name {
+		return w.publishAnswerBursts(ctx, topic, clean, password, token, initial)
 	}
+	go w.publishOfferLoop(ctx, topic, clean, password, token, initial)
+	return nil
+}
 
-	subCtx, cancel := context.WithCancel(ctx)
-	w.activeOffers[roomCode] = cancel
-	w.mu.Unlock()
-
-	topic := deriveTopic(roomCode, "offer")
-	w.log.Info("WSS: Announcing room offer on public HTTPS/WSS mesh (Topic: %s)...", topic)
-
-	go func() {
-		defer cancel()
-		ticker := time.NewTicker(8 * time.Second)
-		defer ticker.Stop()
-
-		// Publish immediately
-		w.postMessage(subCtx, topic, offerToken)
-
-		for {
-			select {
-			case <-subCtx.Done():
-				return
-			case <-ticker.C:
-				w.postMessage(subCtx, topic, offerToken)
+func (w *WssRendezvous) publishAnswerBursts(ctx context.Context, topic, clean, password, token, initial string) error {
+	// 3 rapid bursts to beat transient jitter.
+	for i := 0; i < 3; i++ {
+		env := initial
+		if i > 0 {
+			var err error
+			if env, err = SealWssEnvelope(clean, password, token, time.Now()); err != nil {
+				return fmt.Errorf("seal wss answer: %w", err)
 			}
 		}
-	}()
-
-	return nil
-}
-
-// GetOffer retrieves the room offer from the WSS mesh, resolving in hundreds of milliseconds.
-func (w *WssRendezvous) GetOffer(ctx context.Context, roomCode string) (string, error) {
-	topic := deriveTopic(roomCode, "offer")
-	w.log.Info("WSS: Subscribing for room offer on public HTTPS/WSS mesh (Topic: %s)...", topic)
-
-	return w.subscribeTopic(ctx, topic, protocol.OfferPrefix)
-}
-
-// PublishAnswer publishes the SDP answer token to the answer topic on public WSS/HTTPS endpoints.
-func (w *WssRendezvous) PublishAnswer(ctx context.Context, roomCode string, answerToken string) error {
-	topic := deriveTopic(roomCode, "answer")
-	w.log.Info("WSS: Publishing answer token on public HTTPS/WSS mesh (Topic: %s)...", topic)
-
-	// Send 3 rapid bursts with 200ms spacing to ensure instantaneous receipt despite any jitter
-	for i := 0; i < 3; i++ {
-		w.postMessage(ctx, topic, answerToken)
-		select {
-		case <-ctx.Done():
+		w.post(ctx, topic, env)
+		if i < 2 && !sleepCtx(ctx, 150*time.Millisecond) {
 			return ctx.Err()
-		case <-time.After(150 * time.Millisecond):
 		}
 	}
 	return nil
 }
 
-// WaitForAnswer waits for an answer token from the client, returning as soon as it arrives.
-func (w *WssRendezvous) WaitForAnswer(ctx context.Context, roomCode string) (string, error) {
-	topic := deriveTopic(roomCode, "answer")
-	w.log.Info("WSS: Waiting for remote client answer on HTTPS/WSS mesh (Topic: %s)...", topic)
-
-	return w.subscribeTopic(ctx, topic, protocol.AnswerPrefix)
-}
-
-// Close gracefully cancels all active offer publishing routines.
-func (w *WssRendezvous) Close() {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	w.closed = true
-	for _, cancel := range w.activeOffers {
-		cancel()
+func (w *WssRendezvous) publishOfferLoop(ctx context.Context, topic, clean, password, token, initial string) {
+	w.post(ctx, topic, initial)
+	ticker := time.NewTicker(8 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			env, err := SealWssEnvelope(clean, password, token, time.Now())
+			if err != nil {
+				w.log.Debug("WSS: Failed to seal offer refresh: %v", err)
+				continue
+			}
+			w.post(ctx, topic, env)
+		}
 	}
-	w.activeOffers = make(map[string]context.CancelFunc)
 }
 
-// postMessage sends the payload via HTTP POST to all configured HTTPS endpoints.
-func (w *WssRendezvous) postMessage(ctx context.Context, topic, message string) {
+func (w *WssRendezvous) await(ctx context.Context, r role, room, password string, _ []string) (string, error) {
+	clean := strings.ToUpper(strings.TrimSpace(room))
+	topic := deriveTopic(clean, r.name)
+	w.log.Info("WSS: Waiting for %s on HTTPS/WSS mesh (Topic: %s)...", r.name, topic)
+	return w.subscribe(ctx, clean, password, topic, r.prefix)
+}
+
+func (w *WssRendezvous) close() error { return nil }
+
+// PublishOffer announces an encrypted offer until ctx is canceled.
+func (w *WssRendezvous) PublishOffer(ctx context.Context, roomCode, password, offerToken string) error {
+	return w.publish(ctx, roleOffer, roomCode, password, offerToken, nil)
+}
+
+// GetOffer retrieves and decrypts a fresh room offer.
+func (w *WssRendezvous) GetOffer(ctx context.Context, roomCode, password string) (string, error) {
+	return w.await(ctx, roleOffer, roomCode, password, nil)
+}
+
+// PublishAnswer sends an encrypted answer in 3 rapid bursts.
+func (w *WssRendezvous) PublishAnswer(ctx context.Context, roomCode, password, answerToken string) error {
+	return w.publish(ctx, roleAnswer, roomCode, password, answerToken, nil)
+}
+
+// WaitForAnswer waits for a fresh encrypted answer.
+func (w *WssRendezvous) WaitForAnswer(ctx context.Context, roomCode, password string) (string, error) {
+	return w.await(ctx, roleAnswer, roomCode, password, nil)
+}
+
+func (w *WssRendezvous) post(ctx context.Context, topic, message string) {
 	for _, endpoint := range w.endpoints {
 		targetURL := fmt.Sprintf("%s/%s", strings.TrimRight(endpoint, "/"), topic)
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewBufferString(message))
@@ -164,129 +157,65 @@ func (w *WssRendezvous) postMessage(ctx context.Context, topic, message string) 
 			continue
 		}
 		req.Header.Set("Content-Type", "text/plain")
-
 		go func(r *http.Request) {
 			resp, err := w.httpClient.Do(r)
 			if err != nil {
 				return
 			}
-			defer resp.Body.Close()
+			if cerr := resp.Body.Close(); cerr != nil {
+				w.log.Debug("WSS: Closing POST body: %v", cerr)
+			}
 		}(req)
 	}
 }
 
-// ntfyEvent matches the JSON structure sent by ntfy over WebSockets.
 type ntfyEvent struct {
 	Event   string `json:"event"`
-	Topic   string `json:"topic"`
 	Message string `json:"message"`
 }
 
-// subscribeTopic listens on WebSocket and fallback HTTP streaming for a message with the expected prefix.
-func (w *WssRendezvous) subscribeTopic(ctx context.Context, topic, expectedPrefix string) (string, error) {
+func (w *WssRendezvous) subscribe(ctx context.Context, room, password, topic, expectedPrefix string) (string, error) {
 	resultChan := make(chan string, 1)
 	subCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	var wg sync.WaitGroup
+	emit := func(candidate string) bool {
+		token, err := OpenWssEnvelope(room, password, candidate, expectedPrefix, maxWssTokenAge, time.Now())
+		if err != nil {
+			w.log.Debug("WSS: Ignored message on %s: %v", topic, err)
+			return false
+		}
+		select {
+		case resultChan <- token:
+			cancel()
+		default:
+		}
+		return true
+	}
 
+	var wg sync.WaitGroup
 	for _, endpoint := range w.endpoints {
 		u, err := url.Parse(endpoint)
 		if err != nil {
 			continue
 		}
-
-		wsScheme := "wss"
+		scheme := "wss"
 		if u.Scheme == "http" {
-			wsScheme = "ws"
+			scheme = "ws"
 		}
-		wsURL := fmt.Sprintf("%s://%s/%s/ws?since=all", wsScheme, u.Host, topic)
-
+		wsURL := fmt.Sprintf("%s://%s/%s/ws?since=%s", scheme, u.Host, topic, wssSinceParam)
 		wg.Add(1)
-		go func(targetWS string) {
+		go func(target string) {
 			defer wg.Done()
-			conn, _, err := w.dialer.DialContext(subCtx, targetWS, nil)
-			if err != nil {
-				w.log.Debug("WSS: Failed to connect to %s: %v", targetWS, err)
-				return
-			}
-			defer conn.Close()
-
-			for {
-				select {
-				case <-subCtx.Done():
-					return
-				default:
-				}
-
-				conn.SetReadDeadline(time.Now().Add(4 * time.Second))
-				_, msgBytes, err := conn.ReadMessage()
-				if err != nil {
-					if subCtx.Err() != nil {
-						return
-					}
-					// Timeout or disconnect, reconnect if context is still active
-					time.Sleep(300 * time.Millisecond)
-					continue
-				}
-
-				var ev ntfyEvent
-				if err := json.Unmarshal(msgBytes, &ev); err == nil {
-					if ev.Event == "message" && strings.HasPrefix(ev.Message, expectedPrefix) {
-						select {
-						case resultChan <- ev.Message:
-							cancel()
-							return
-						default:
-							return
-						}
-					}
-				}
-			}
+			w.listenWS(subCtx, target, emit)
 		}(wsURL)
 	}
 
-	// Also launch an HTTP polling fallback in case WebSockets are blocked by an upstream proxy
+	// HTTP polling fallback for proxies that block WebSockets.
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		ticker := time.NewTicker(600 * time.Millisecond)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-subCtx.Done():
-				return
-			case <-ticker.C:
-				for _, endpoint := range w.endpoints {
-					pollURL := fmt.Sprintf("%s/%s/raw?since=all&poll=1", strings.TrimRight(endpoint, "/"), topic)
-					req, err := http.NewRequestWithContext(subCtx, http.MethodGet, pollURL, nil)
-					if err != nil {
-						continue
-					}
-					resp, err := w.httpClient.Do(req)
-					if err != nil {
-						continue
-					}
-					body, _ := io.ReadAll(resp.Body)
-					resp.Body.Close()
-
-					lines := strings.Split(string(body), "\n")
-					for _, line := range lines {
-						trimmed := strings.TrimSpace(line)
-						if strings.HasPrefix(trimmed, expectedPrefix) {
-							select {
-							case resultChan <- trimmed:
-								cancel()
-								return
-							default:
-								return
-							}
-						}
-					}
-				}
-			}
-		}
+		w.pollHTTP(subCtx, topic, emit)
 	}()
 
 	select {
@@ -295,4 +224,96 @@ func (w *WssRendezvous) subscribeTopic(ctx context.Context, topic, expectedPrefi
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
+}
+
+func (w *WssRendezvous) listenWS(ctx context.Context, wsURL string, emit func(string) bool) {
+	for ctx.Err() == nil {
+		conn, resp, err := w.dialer.DialContext(ctx, wsURL, nil)
+		if resp != nil && resp.Body != nil {
+			if cerr := resp.Body.Close(); cerr != nil {
+				w.log.Debug("WSS: Closing handshake body %s: %v", wsURL, cerr)
+			}
+		}
+		if err != nil {
+			w.log.Debug("WSS: Dial %s failed: %v", wsURL, err)
+			if !sleepCtx(ctx, 500*time.Millisecond) {
+				return
+			}
+			continue
+		}
+
+		matched := w.readWSLoop(ctx, wsURL, conn, emit)
+		if cerr := conn.Close(); cerr != nil {
+			w.log.Debug("WSS: Closing websocket %s: %v", wsURL, cerr)
+		}
+		if matched || !sleepCtx(ctx, 300*time.Millisecond) {
+			return
+		}
+	}
+}
+
+func (w *WssRendezvous) readWSLoop(ctx context.Context, wsURL string, conn *websocket.Conn, emit func(string) bool) bool {
+	for ctx.Err() == nil {
+		if err := conn.SetReadDeadline(time.Now().Add(4 * time.Second)); err != nil {
+			w.log.Debug("WSS: SetReadDeadline %s failed: %v", wsURL, err)
+			return false
+		}
+		_, msgBytes, err := conn.ReadMessage()
+		if err != nil {
+			return false
+		}
+		var ev ntfyEvent
+		if json.Unmarshal(msgBytes, &ev) == nil && ev.Event == "message" && emit(ev.Message) {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *WssRendezvous) pollHTTP(ctx context.Context, topic string, emit func(string) bool) {
+	ticker := time.NewTicker(600 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			for _, endpoint := range w.endpoints {
+				if w.pollEndpoint(ctx, endpoint, topic, emit) {
+					return
+				}
+			}
+		}
+	}
+}
+
+func (w *WssRendezvous) pollEndpoint(ctx context.Context, endpoint, topic string, emit func(string) bool) bool {
+	pollURL := fmt.Sprintf("%s/%s/raw?since=%s&poll=1", strings.TrimRight(endpoint, "/"), topic, wssSinceParam)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pollURL, http.NoBody)
+	if err != nil {
+		return false
+	}
+	resp, err := w.httpClient.Do(req)
+	if err != nil {
+		return false
+	}
+	body, err := io.ReadAll(resp.Body)
+	if cerr := resp.Body.Close(); cerr != nil {
+		w.log.Debug("WSS: Closing poll body: %v", cerr)
+	}
+	if err != nil {
+		w.log.Debug("WSS: Reading poll body from %s: %v", pollURL, err)
+		return false
+	}
+
+	// Scan newest first so a quick host restart picks the latest offer.
+	lines := strings.Split(string(body), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		trimmed := strings.TrimSpace(lines[i])
+		if trimmed != "" && emit(trimmed) {
+			return true
+		}
+	}
+	return false
 }

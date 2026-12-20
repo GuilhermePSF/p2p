@@ -3,6 +3,7 @@ package signaling
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -11,158 +12,222 @@ import (
 	"time"
 
 	"github.com/GuilhermePSF/p2p/internal/logger"
-	"github.com/GuilhermePSF/p2p/internal/protocol"
 )
 
 const (
-	lanMulticastIP  = "239.255.77.88"
-	lanDefaultPort  = 25550
-	lanPrefixOffer  = "P2P_LAN_O:"
-	lanPrefixQuery  = "P2P_LAN_Q:"
-	lanPrefixAnswer = "P2P_LAN_A:"
+	lanMulticastIP   = "239.255.77.88"
+	lanBasePort      = 25550
+	lanPortRange     = 5
+	lanMulticastPort = lanBasePort + lanPortRange
+	maxLanTokenAge   = 2 * time.Minute
+	lanPrefixOffer   = "P2P_LAN_O:"
+	lanPrefixQuery   = "P2P_LAN_Q:"
+	lanPrefixAnswer  = "P2P_LAN_A:"
 )
 
-func lanListenConfig() net.ListenConfig {
-	return net.ListenConfig{
-		Control: func(network, address string, c syscall.RawConn) error {
-			var opErr error
-			err := c.Control(func(fd uintptr) {
-				_ = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_BROADCAST, 1)
-				_ = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_REUSEADDR, 1)
-			})
-			if err != nil {
-				return err
-			}
-			return opErr
-		},
-	}
+type lanWaiter struct {
+	role     role
+	room     string
+	password string
+	ch       chan string
 }
 
-// LanRendezvous provides ultra-fast (<10ms) zero-configuration peer signaling
-// across local WiFi and LAN subnets, bypassing external firewalls and internet latency.
+// LanRendezvous provides zero-configuration peer discovery across local Wi-Fi/LAN
+// subnets and same-machine processes via UDP multicast, subnet broadcast, loopback,
+// and optional direct unicast to --peer IPs.
 type LanRendezvous struct {
 	log          *logger.Logger
 	mu           sync.RWMutex
-	offers       map[string][]byte // room -> packed offer payload
-	answers      map[string][]byte // room -> packed answer payload
-	offerChans   map[string]chan string
-	answerChans  map[string]chan string
-	offerPwd     map[string]string // room -> password expected while a QueryOffer wait is active
-	answerPwd    map[string]string // room -> password expected while a WaitForAnswer wait is active
+	offers       map[string][]byte // room -> sealed offer payload (for query replies)
+	waiters      map[string]lanWaiter
 	listeners    []*net.UDPConn
 	sendConn     *net.UDPConn
 	broadcastIPs []net.IP
-	port         int
 	closed       bool
 	stopCh       chan struct{}
 }
 
-// NewLanRendezvous initializes a LAN rendezvous service.
+func lanListenConfig(log *logger.Logger) net.ListenConfig {
+	return net.ListenConfig{
+		Control: func(_, _ string, c syscall.RawConn) error {
+			var sockErr error
+			if err := c.Control(func(fd uintptr) {
+				sockErr = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_BROADCAST, 1)
+			}); err != nil {
+				return err
+			}
+			if sockErr != nil {
+				log.Debug("LAN: SO_BROADCAST failed: %v", sockErr)
+			}
+			return nil
+		},
+	}
+}
+
+// NewLanRendezvous initializes LAN UDP listeners and sender sockets.
 func NewLanRendezvous(l *logger.Logger) *LanRendezvous {
 	if l == nil {
 		l = logger.DefaultLogger
 	}
-
 	lr := &LanRendezvous{
-		log:         l,
-		offers:      make(map[string][]byte),
-		answers:     make(map[string][]byte),
-		offerChans:  make(map[string]chan string),
-		answerChans: make(map[string]chan string),
-		offerPwd:    make(map[string]string),
-		answerPwd:   make(map[string]string),
-		stopCh:      make(chan struct{}),
-		port:        lanDefaultPort,
+		log:          l,
+		offers:       make(map[string][]byte),
+		waiters:      make(map[string]lanWaiter),
+		stopCh:       make(chan struct{}),
+		broadcastIPs: discoverBroadcastIPs(),
 	}
 
-	lr.broadcastIPs = lr.calculateBroadcastAddresses()
-	lc := lanListenConfig()
-
-	// 1. Create UDP sender socket with SO_BROADCAST and SO_REUSEADDR
-	sendConn, err := lc.ListenPacket(context.Background(), "udp4", ":0")
-	if err == nil {
-		if udp, ok := sendConn.(*net.UDPConn); ok {
+	lc := lanListenConfig(l)
+	if conn, err := lc.ListenPacket(context.Background(), "udp4", ":0"); err == nil {
+		if udp, ok := conn.(*net.UDPConn); ok {
 			lr.sendConn = udp
 		}
+	} else {
+		l.Warn("LAN: Failed to open sender socket: %v", err)
 	}
 
-	// 2. Bind broadcast/unicast listener on lanDefaultPort (or fallback ports)
-	for port := lanDefaultPort; port < lanDefaultPort+5; port++ {
-		bConn, err := lc.ListenPacket(context.Background(), "udp4", fmt.Sprintf("0.0.0.0:%d", port))
+	// Bind first available exclusive port in [lanBasePort, lanBasePort+lanPortRange).
+	// Sends fan out across the entire range so multiple processes on the same PC always hear each other.
+	for port := lanBasePort; port < lanBasePort+lanPortRange; port++ {
+		conn, err := lc.ListenPacket(context.Background(), "udp4", fmt.Sprintf("0.0.0.0:%d", port))
 		if err == nil {
-			if udp, ok := bConn.(*net.UDPConn); ok {
-				_ = udp.SetReadBuffer(128 * 1024)
+			if udp, ok := conn.(*net.UDPConn); ok {
+				if rerr := udp.SetReadBuffer(128 * 1024); rerr != nil {
+					l.Debug("LAN: SetReadBuffer on :%d failed: %v", port, rerr)
+				}
 				lr.listeners = append(lr.listeners, udp)
-				lr.port = port
 				go lr.listenLoop(udp)
 				break
 			}
 		}
 	}
 
-	// 3. Try to bind multicast listener on the chosen port
-	mAddr, err := net.ResolveUDPAddr("udp4", fmt.Sprintf("%s:%d", lanMulticastIP, lr.port))
-	if err == nil {
-		mConn, err := net.ListenMulticastUDP("udp4", nil, mAddr)
-		if err == nil {
-			_ = mConn.SetReadBuffer(128 * 1024)
+	// Keep multicast on its own port so it never collides with the exclusive unicast/broadcast bind above.
+	if mAddr, err := net.ResolveUDPAddr("udp4", fmt.Sprintf("%s:%d", lanMulticastIP, lanMulticastPort)); err == nil {
+		if mConn, err := net.ListenMulticastUDP("udp4", nil, mAddr); err == nil {
+			if rerr := mConn.SetReadBuffer(128 * 1024); rerr != nil {
+				l.Debug("LAN: Multicast SetReadBuffer failed: %v", rerr)
+			}
 			lr.listeners = append(lr.listeners, mConn)
 			go lr.listenLoop(mConn)
+		} else {
+			l.Debug("LAN: Multicast listener unavailable on %s: %v", mAddr, err)
 		}
+	} else {
+		l.Debug("LAN: Resolve multicast address failed: %v", err)
 	}
 
 	return lr
 }
 
-// calculateBroadcastAddresses discovers local network interface broadcast IPs,
-// filtering out virtual bridges (Docker, Libvirt, VM adapters).
-func (lr *LanRendezvous) calculateBroadcastAddresses() []net.IP {
-	var ips []net.IP
+func discoverBroadcastIPs() []net.IP {
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return []net.IP{net.IPv4bcast}
 	}
-
+	var ips []net.IP
 	for _, ifi := range ifaces {
 		if ifi.Flags&net.FlagUp == 0 || ifi.Flags&net.FlagLoopback != 0 {
 			continue
 		}
-		// Skip virtual adapters and container bridges
 		name := strings.ToLower(ifi.Name)
-		if strings.HasPrefix(name, "docker") ||
-			strings.HasPrefix(name, "virbr") ||
-			strings.HasPrefix(name, "br-") ||
-			strings.HasPrefix(name, "veth") {
+		if strings.HasPrefix(name, "docker") || strings.HasPrefix(name, "virbr") ||
+			strings.HasPrefix(name, "br-") || strings.HasPrefix(name, "veth") {
 			continue
 		}
-
 		addrs, err := ifi.Addrs()
 		if err != nil {
 			continue
 		}
 		for _, addr := range addrs {
 			ipNet, ok := addr.(*net.IPNet)
-			if !ok || ipNet.IP.To4() == nil {
+			if !ok || ipNet.IP.To4() == nil || len(ipNet.Mask) != 4 {
 				continue
 			}
-			ip := ipNet.IP.To4()
-			mask := ipNet.Mask
-			if len(mask) == 4 {
-				bcast := net.IPv4(
-					ip[0]|^mask[0],
-					ip[1]|^mask[1],
-					ip[2]|^mask[2],
-					ip[3]|^mask[3],
-				)
-				ips = append(ips, bcast)
-			}
+			ip, mask := ipNet.IP.To4(), ipNet.Mask
+			ips = append(ips, net.IPv4(ip[0]|^mask[0], ip[1]|^mask[1], ip[2]|^mask[2], ip[3]|^mask[3]))
 		}
 	}
-
 	if len(ips) == 0 {
-		ips = append(ips, net.IPv4bcast)
+		return []net.IP{net.IPv4bcast}
 	}
 	return ips
+}
+
+func (lr *LanRendezvous) name() string { return "LAN" }
+
+func (lr *LanRendezvous) publish(ctx context.Context, r role, room, password, token string, peerIPs []string) error {
+	payload, err := SealToken(room, password, token, time.Now())
+	if err != nil {
+		return err
+	}
+	if r.name == roleOffer.name {
+		lr.mu.Lock()
+		lr.offers[room] = payload
+		lr.mu.Unlock()
+	}
+
+	prefix := lanPrefixOffer
+	if r.name == roleAnswer.name {
+		prefix = lanPrefixAnswer
+	}
+	packet := []byte(fmt.Sprintf("%s%s:%s", prefix, room, base64.RawURLEncoding.EncodeToString(payload)))
+	lr.sendPacket(packet, peerIPs)
+
+	go runBackoff(ctx, []time.Duration{1 * time.Second, 2 * time.Second, 4 * time.Second, 7 * time.Second, 10 * time.Second}, func() {
+		if fresh, err := SealToken(room, password, token, time.Now()); err == nil {
+			if r.name == roleOffer.name {
+				lr.mu.Lock()
+				lr.offers[room] = fresh
+				lr.mu.Unlock()
+			}
+			p := []byte(fmt.Sprintf("%s%s:%s", prefix, room, base64.RawURLEncoding.EncodeToString(fresh)))
+			lr.sendPacket(p, peerIPs)
+		}
+	})
+	return nil
+}
+
+func (lr *LanRendezvous) await(ctx context.Context, r role, room, password string, peerIPs []string) (string, error) {
+	key := r.name + ":" + room
+	ch := make(chan string, 1)
+
+	lr.mu.Lock()
+	lr.waiters[key] = lanWaiter{role: r, room: room, password: password, ch: ch}
+	lr.mu.Unlock()
+	defer func() {
+		lr.mu.Lock()
+		delete(lr.waiters, key)
+		lr.mu.Unlock()
+	}()
+
+	if r.name == roleOffer.name {
+		query := []byte(lanPrefixQuery + room)
+		go func() {
+			lr.sendPacket(query, peerIPs)
+			ticker := time.NewTicker(500 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-lr.stopCh:
+					return
+				case <-ticker.C:
+					lr.sendPacket(query, peerIPs)
+				}
+			}
+		}()
+	}
+
+	select {
+	case token := <-ch:
+		return token, nil
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case <-lr.stopCh:
+		return "", ErrOfferNotFound
+	}
 }
 
 func (lr *LanRendezvous) listenLoop(conn *net.UDPConn) {
@@ -173,264 +238,132 @@ func (lr *LanRendezvous) listenLoop(conn *net.UDPConn) {
 			return
 		default:
 		}
-
-		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		if err := conn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+			lr.log.Debug("LAN: SetReadDeadline failed: %v", err)
+			return
+		}
 		n, src, err := conn.ReadFromUDP(buf)
 		if err != nil {
-			continue
+			var ne net.Error
+			if errors.As(err, &ne) && ne.Timeout() {
+				continue
+			}
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			lr.log.Debug("LAN: Fatal read error on %v: %v", conn.LocalAddr(), err)
+			return
 		}
-
 		msg := string(buf[:n])
-
-		// Handle Incoming Offer
-		if strings.HasPrefix(msg, lanPrefixOffer) {
-			rest := msg[len(lanPrefixOffer):]
-			parts := strings.SplitN(rest, ":", 2)
-			if len(parts) == 2 {
-				room := parts[0]
-				payloadBytes, err := base64.RawURLEncoding.DecodeString(parts[1])
-				if err == nil && len(payloadBytes) > 0 {
-					lr.handleIncomingOffer(room, payloadBytes)
-				}
-			}
-		} else if strings.HasPrefix(msg, lanPrefixQuery) {
-			// Handle Incoming Query for Room Offer
-			room := strings.TrimSpace(msg[len(lanPrefixQuery):])
-			lr.handleIncomingQuery(room, src)
-		} else if strings.HasPrefix(msg, lanPrefixAnswer) {
-			// Handle Incoming Answer
-			rest := msg[len(lanPrefixAnswer):]
-			parts := strings.SplitN(rest, ":", 2)
-			if len(parts) == 2 {
-				room := parts[0]
-				payloadBytes, err := base64.RawURLEncoding.DecodeString(parts[1])
-				if err == nil && len(payloadBytes) > 0 {
-					lr.handleIncomingAnswer(room, payloadBytes)
-				}
-			}
+		switch {
+		case strings.HasPrefix(msg, lanPrefixOffer):
+			lr.handlePayload(roleOffer, msg[len(lanPrefixOffer):])
+		case strings.HasPrefix(msg, lanPrefixAnswer):
+			lr.handlePayload(roleAnswer, msg[len(lanPrefixAnswer):])
+		case strings.HasPrefix(msg, lanPrefixQuery):
+			lr.handleQuery(strings.TrimSpace(msg[len(lanPrefixQuery):]), src)
 		}
 	}
 }
 
-func (lr *LanRendezvous) handleIncomingOffer(room string, payloadBytes []byte) {
+func (lr *LanRendezvous) handlePayload(r role, rest string) {
+	parts := strings.SplitN(rest, ":", 2)
+	if len(parts) != 2 {
+		return
+	}
+	room := parts[0]
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil || len(payload) == 0 {
+		return
+	}
+
 	lr.mu.RLock()
-	ch, waiting := lr.offerChans[room]
-	password := lr.offerPwd[room]
+	w, ok := lr.waiters[r.name+":"+room]
 	lr.mu.RUnlock()
-
-	if waiting && ch != nil {
-		if offer, err := UnpackDHTToken(room, password, payloadBytes); err == nil && strings.HasPrefix(offer, protocol.OfferPrefix) {
-			select {
-			case ch <- offer:
-			default:
-			}
-		}
+	if !ok {
+		return
+	}
+	token, err := OpenToken(room, w.password, payload, r.prefix, maxLanTokenAge, time.Now())
+	if err != nil {
+		return
+	}
+	select {
+	case w.ch <- token:
+	default:
 	}
 }
 
-func (lr *LanRendezvous) handleIncomingAnswer(room string, payloadBytes []byte) {
-	lr.mu.RLock()
-	ch, waiting := lr.answerChans[room]
-	password := lr.answerPwd[room]
-	lr.mu.RUnlock()
-
-	if waiting && ch != nil {
-		if answer, err := UnpackDHTToken(room, password, payloadBytes); err == nil && strings.HasPrefix(answer, protocol.AnswerPrefix) {
-			select {
-			case ch <- answer:
-			default:
-			}
-		}
-	}
-}
-
-func (lr *LanRendezvous) handleIncomingQuery(room string, src *net.UDPAddr) {
+func (lr *LanRendezvous) handleQuery(room string, src *net.UDPAddr) {
 	lr.mu.RLock()
 	payload, ok := lr.offers[room]
+	conn := lr.sendConn
 	lr.mu.RUnlock()
-
-	if ok && len(payload) > 0 {
-		packet := fmt.Sprintf("%s%s:%s", lanPrefixOffer, room, base64.RawURLEncoding.EncodeToString(payload))
-		lr.sendDirect([]byte(packet), src)
+	if !ok || len(payload) == 0 || conn == nil || src == nil {
+		return
+	}
+	packet := []byte(fmt.Sprintf("%s%s:%s", lanPrefixOffer, room, base64.RawURLEncoding.EncodeToString(payload)))
+	for port := lanBasePort; port < lanBasePort+lanPortRange; port++ {
+		if _, err := conn.WriteToUDP(packet, &net.UDPAddr{IP: src.IP, Port: port}); err != nil {
+			lr.log.Debug("LAN: Query reply to %s:%d failed: %v", src.IP, port, err)
+		}
 	}
 }
 
-func (lr *LanRendezvous) sendBroadcast(data []byte) {
+func (lr *LanRendezvous) sendPacket(data []byte, peerIPs []string) {
 	lr.mu.RLock()
 	conn := lr.sendConn
 	lr.mu.RUnlock()
-
 	if conn == nil {
 		return
 	}
 
-	// 1. Multicast group
-	mAddr := &net.UDPAddr{IP: net.ParseIP(lanMulticastIP), Port: lr.port}
-	_, _ = conn.WriteToUDP(data, mAddr)
-
-	// 2. Loopback local delivery
-	loopAddr := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: lr.port}
-	_, _ = conn.WriteToUDP(data, loopAddr)
-
-	// 3. Subnet broadcast addresses
-	for _, bcast := range lr.broadcastIPs {
-		dst := &net.UDPAddr{IP: bcast, Port: lr.port}
-		_, _ = conn.WriteToUDP(data, dst)
-	}
-}
-
-func (lr *LanRendezvous) sendDirect(data []byte, dst *net.UDPAddr) {
-	lr.mu.RLock()
-	conn := lr.sendConn
-	lr.mu.RUnlock()
-
-	if conn != nil && dst != nil {
-		_, _ = conn.WriteToUDP(data, dst)
-	}
-}
-
-// BroadcastOffer registers the offer and broadcasts it across the local LAN subnet,
-// with optional direct unicast to known peer IPs.
-func (lr *LanRendezvous) BroadcastOffer(roomCode string, payload []byte, peerIP ...string) {
-	lr.mu.Lock()
-	lr.offers[roomCode] = payload
-	lr.mu.Unlock()
-
-	packet := fmt.Sprintf("%s%s:%s", lanPrefixOffer, roomCode, base64.RawURLEncoding.EncodeToString(payload))
-	data := []byte(packet)
-
-	for _, ipStr := range peerIP {
-		ipStr = strings.TrimSpace(ipStr)
-		if ipStr != "" {
-			if addr, err := net.ResolveUDPAddr("udp4", fmt.Sprintf("%s:%d", ipStr, lr.port)); err == nil {
-				lr.sendDirect(data, addr)
-			}
+	write := func(dst *net.UDPAddr) {
+		if _, err := conn.WriteToUDP(data, dst); err != nil {
+			lr.log.Debug("LAN: WriteToUDP %s failed: %v", dst, err)
 		}
 	}
 
-	lr.sendBroadcast(data)
-}
+	mIP := net.ParseIP(lanMulticastIP)
+	loopIP := net.IPv4(127, 0, 0, 1)
 
-// BroadcastAnswer sends the answer across the local LAN subnet,
-// with optional direct unicast to known peer IPs.
-func (lr *LanRendezvous) BroadcastAnswer(roomCode string, payload []byte, peerIP ...string) {
-	lr.mu.Lock()
-	lr.answers[roomCode] = payload
-	lr.mu.Unlock()
-
-	packet := fmt.Sprintf("%s%s:%s", lanPrefixAnswer, roomCode, base64.RawURLEncoding.EncodeToString(payload))
-	data := []byte(packet)
-
-	for _, ipStr := range peerIP {
-		ipStr = strings.TrimSpace(ipStr)
-		if ipStr != "" {
-			if addr, err := net.ResolveUDPAddr("udp4", fmt.Sprintf("%s:%d", ipStr, lr.port)); err == nil {
-				lr.sendDirect(data, addr)
-			}
+	write(&net.UDPAddr{IP: mIP, Port: lanMulticastPort})
+	for port := lanBasePort; port < lanBasePort+lanPortRange; port++ {
+		write(&net.UDPAddr{IP: loopIP, Port: port})
+		for _, bcast := range lr.broadcastIPs {
+			write(&net.UDPAddr{IP: bcast, Port: port})
 		}
-	}
-
-	lr.sendBroadcast(data)
-}
-
-// QueryOffer broadcasts a request for the room's offer on LAN, with optional direct unicast
-// to peerIP (which bypasses router multicast filters completely), and returns a channel receiving the answer.
-func (lr *LanRendezvous) QueryOffer(ctx context.Context, roomCode, password string, peerIP ...string) <-chan string {
-	resChan := make(chan string, 1)
-
-	lr.mu.Lock()
-	lr.offerChans[roomCode] = resChan
-	lr.offerPwd[roomCode] = password
-	lr.mu.Unlock()
-
-	packet := []byte(fmt.Sprintf("%s%s", lanPrefixQuery, roomCode))
-
-	var directAddrs []*net.UDPAddr
-	for _, ipStr := range peerIP {
-		ipStr = strings.TrimSpace(ipStr)
-		if ipStr != "" {
-			if addr, err := net.ResolveUDPAddr("udp4", fmt.Sprintf("%s:%d", ipStr, lr.port)); err == nil {
-				directAddrs = append(directAddrs, addr)
-			}
-		}
-	}
-
-	go func() {
-		defer func() {
-			lr.mu.Lock()
-			delete(lr.offerChans, roomCode)
-			delete(lr.offerPwd, roomCode)
-			lr.mu.Unlock()
-		}()
-
-		// Send initial query and repeat every 500ms
-		ticker := time.NewTicker(500 * time.Millisecond)
-		defer ticker.Stop()
-
-		for _, dAddr := range directAddrs {
-			lr.sendDirect(packet, dAddr)
-		}
-		lr.sendBroadcast(packet)
-
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-lr.stopCh:
-				return
-			case <-ticker.C:
-				for _, dAddr := range directAddrs {
-					lr.sendDirect(packet, dAddr)
+		for _, ipStr := range peerIPs {
+			if ipStr = strings.TrimSpace(ipStr); ipStr != "" {
+				if addr, err := net.ResolveUDPAddr("udp4", fmt.Sprintf("%s:%d", ipStr, port)); err == nil {
+					write(addr)
+				} else {
+					lr.log.Debug("LAN: Invalid peer IP %q: %v", ipStr, err)
 				}
-				lr.sendBroadcast(packet)
 			}
 		}
-	}()
-
-	return resChan
+	}
 }
 
-// WaitForAnswer waits for an answer to be received over LAN.
-func (lr *LanRendezvous) WaitForAnswer(ctx context.Context, roomCode, password string) <-chan string {
-	resChan := make(chan string, 1)
-
-	lr.mu.Lock()
-	lr.answerChans[roomCode] = resChan
-	lr.answerPwd[roomCode] = password
-	lr.mu.Unlock()
-
-	go func() {
-		select {
-		case <-ctx.Done():
-		case <-lr.stopCh:
-		}
-		lr.mu.Lock()
-		delete(lr.answerChans, roomCode)
-		delete(lr.answerPwd, roomCode)
-		lr.mu.Unlock()
-	}()
-
-	return resChan
-}
-
-// Close terminates LAN rendezvous listeners and sockets.
-func (lr *LanRendezvous) Close() {
+func (lr *LanRendezvous) close() error {
 	lr.mu.Lock()
 	defer lr.mu.Unlock()
-
 	if lr.closed {
-		return
+		return nil
 	}
 	lr.closed = true
 	close(lr.stopCh)
-
+	var firstErr error
 	for _, conn := range lr.listeners {
-		_ = conn.Close()
+		if err := conn.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
 	}
 	lr.listeners = nil
-
 	if lr.sendConn != nil {
-		_ = lr.sendConn.Close()
+		if err := lr.sendConn.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
 		lr.sendConn = nil
 	}
+	return firstErr
 }
