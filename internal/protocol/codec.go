@@ -18,7 +18,17 @@ const (
 
 	// AnswerPrefix is prepended to answer tokens.
 	AnswerPrefix = "P2P-ANSWER-"
+
+	// TokenTypeOffer identifies a compressed offer payload in binary envelopes.
+	TokenTypeOffer byte = 0x01
+
+	// TokenTypeAnswer identifies a compressed answer payload in binary envelopes.
+	TokenTypeAnswer byte = 0x02
+
+	maxDecompressedSDP = 64 * 1024 // 64 KB cap to prevent decompression bombs
 )
+
+var tokenWhitespace = strings.NewReplacer("\r", "", "\n", "", " ", "", "\t", "")
 
 // SessionPayload represents the minimal payload serialized into an invite/answer token.
 type SessionPayload struct {
@@ -34,14 +44,12 @@ func NewTokenCodec() *TokenCodec {
 	return &TokenCodec{}
 }
 
-// Encode compresses and encodes a session description into a URL-safe Base64 token with an appropriate prefix.
+// Encode compacts, compresses, and encodes a session description into a prefixed URL-safe Base64 token.
 func (c *TokenCodec) Encode(desc webrtc.SessionDescription) (string, error) {
-	payload := SessionPayload{
+	rawJSON, err := json.Marshal(SessionPayload{
 		Type: desc.Type,
 		SDP:  CompactSDP(desc.SDP),
-	}
-
-	rawJSON, err := json.Marshal(payload)
+	})
 	if err != nil {
 		return "", fmt.Errorf("marshal payload: %w", err)
 	}
@@ -65,42 +73,35 @@ func (c *TokenCodec) Encode(desc webrtc.SessionDescription) (string, error) {
 	return OfferPrefix + encoded, nil
 }
 
-// CleanToken removes leading/trailing formatting characters, quotes, and newlines from tokens.
-func CleanToken(token string) string {
-	clean := strings.TrimSpace(token)
-	clean = strings.Trim(clean, "`\"'")
-	clean = strings.ReplaceAll(clean, "\r", "")
-	clean = strings.ReplaceAll(clean, "\n", "")
-	clean = strings.ReplaceAll(clean, " ", "")
-	clean = strings.ReplaceAll(clean, "\t", "")
-	return clean
+// cleanToken removes surrounding formatting characters and embedded whitespace from tokens.
+func cleanToken(token string) string {
+	return tokenWhitespace.Replace(strings.Trim(strings.TrimSpace(token), "`\"'"))
 }
 
-// Decode decompresses and decodes a token back into a webrtc.SessionDescription.
-func (c *TokenCodec) Decode(token string) (*webrtc.SessionDescription, error) {
-	clean := CleanToken(token)
-	clean = strings.TrimPrefix(clean, OfferPrefix)
-	clean = strings.TrimPrefix(clean, AnswerPrefix)
-
-	compressed, err := base64.RawURLEncoding.DecodeString(clean)
+// Decode decompresses and decodes a prefixed token back into a webrtc.SessionDescription.
+func (c *TokenCodec) Decode(token string) (desc *webrtc.SessionDescription, err error) {
+	_, raw, err := trimTokenPrefix(cleanToken(token))
 	if err != nil {
-		compressed, err = base64.StdEncoding.DecodeString(clean)
-		if err != nil {
-			return nil, ErrInvalidToken
-		}
+		return nil, err
+	}
+	compressed, err := decodeBase64(raw)
+	if err != nil {
+		return nil, ErrInvalidToken
 	}
 
 	zr, err := zlib.NewReader(bytes.NewReader(compressed))
 	if err != nil {
-		return nil, fmt.Errorf("%w: decompression init error: %v", ErrInvalidToken, err)
+		return nil, fmt.Errorf("%w: decompression init error: %w", ErrInvalidToken, err)
 	}
-	defer zr.Close()
+	defer func() {
+		if cerr := zr.Close(); cerr != nil && err == nil {
+			err = fmt.Errorf("%w: close zlib reader: %w", ErrInvalidToken, cerr)
+		}
+	}()
 
-	const maxDecompressedSDP = 64 * 1024 // 64 KB limit to prevent decompression bombs
-	limitedReader := io.LimitReader(zr, maxDecompressedSDP+1)
-	decompressed, err := io.ReadAll(limitedReader)
+	decompressed, err := io.ReadAll(io.LimitReader(zr, maxDecompressedSDP+1))
 	if err != nil {
-		return nil, fmt.Errorf("%w: decompress read error: %v", ErrInvalidToken, err)
+		return nil, fmt.Errorf("%w: decompress read error: %w", ErrInvalidToken, err)
 	}
 	if len(decompressed) > maxDecompressedSDP {
 		return nil, fmt.Errorf("%w: payload exceeds maximum allowable SDP size", ErrDecompressionBomb)
@@ -108,57 +109,52 @@ func (c *TokenCodec) Decode(token string) (*webrtc.SessionDescription, error) {
 
 	var payload SessionPayload
 	if err := json.Unmarshal(decompressed, &payload); err != nil {
-		return nil, fmt.Errorf("%w: unmarshal error: %v", ErrInvalidToken, err)
+		return nil, fmt.Errorf("%w: unmarshal error: %w", ErrInvalidToken, err)
 	}
-
-	return &webrtc.SessionDescription{
-		Type: payload.Type,
-		SDP:  payload.SDP,
-	}, nil
+	return &webrtc.SessionDescription{Type: payload.Type, SDP: payload.SDP}, nil
 }
 
-// TokenToCompressedBytes extracts the raw compressed zlib bytes from a token without Base64 overhead.
-func TokenToCompressedBytes(token string) (byte, []byte, error) {
-	clean := CleanToken(token)
-	var typeByte byte
-	if strings.HasPrefix(clean, OfferPrefix) {
-		typeByte = 0x01
-		clean = strings.TrimPrefix(clean, OfferPrefix)
-	} else if strings.HasPrefix(clean, AnswerPrefix) {
-		typeByte = 0x02
-		clean = strings.TrimPrefix(clean, AnswerPrefix)
-	} else {
+// TokenToCompressedBytes extracts the type byte and raw compressed bytes from a canonical token.
+func TokenToCompressedBytes(token string) (typeByte byte, compressed []byte, err error) {
+	typeByte, raw, err := trimTokenPrefix(cleanToken(token))
+	if err != nil {
+		return 0, nil, err
+	}
+	compressed, err = decodeBase64(raw)
+	if err != nil {
 		return 0, nil, ErrInvalidToken
 	}
-
-	compressed, err := base64.RawURLEncoding.DecodeString(clean)
-	if err != nil {
-		compressed, err = base64.StdEncoding.DecodeString(clean)
-		if err != nil {
-			return 0, nil, ErrInvalidToken
-		}
+	// Require canonical encoding so non-base64 test/raw strings never silently lose trailing bits.
+	if base64.RawURLEncoding.EncodeToString(compressed) != raw &&
+		base64.StdEncoding.EncodeToString(compressed) != raw {
+		return 0, nil, ErrInvalidToken
 	}
 	return typeByte, compressed, nil
 }
 
-// CompressedBytesToToken reconstructs a full token from type byte and raw compressed zlib bytes.
+// CompressedBytesToToken reconstructs a prefixed token from its type byte and compressed bytes.
 func CompressedBytesToToken(typeByte byte, compressed []byte) string {
 	encoded := base64.RawURLEncoding.EncodeToString(compressed)
-	if typeByte == 0x02 {
+	if typeByte == TokenTypeAnswer {
 		return AnswerPrefix + encoded
 	}
 	return OfferPrefix + encoded
 }
 
-// Global convenience wrappers
-var defaultCodec = NewTokenCodec()
-
-// EncodeSession compresses and encodes an SDP into a token.
-func EncodeSession(desc webrtc.SessionDescription) (string, error) {
-	return defaultCodec.Encode(desc)
+func trimTokenPrefix(clean string) (typeByte byte, raw string, err error) {
+	switch {
+	case strings.HasPrefix(clean, OfferPrefix):
+		return TokenTypeOffer, strings.TrimPrefix(clean, OfferPrefix), nil
+	case strings.HasPrefix(clean, AnswerPrefix):
+		return TokenTypeAnswer, strings.TrimPrefix(clean, AnswerPrefix), nil
+	default:
+		return 0, "", ErrInvalidToken
+	}
 }
 
-// DecodeSession decodes and decompresses a token back into an SDP.
-func DecodeSession(token string) (*webrtc.SessionDescription, error) {
-	return defaultCodec.Decode(token)
+func decodeBase64(s string) ([]byte, error) {
+	if b, err := base64.RawURLEncoding.DecodeString(s); err == nil {
+		return b, nil
+	}
+	return base64.StdEncoding.DecodeString(s)
 }

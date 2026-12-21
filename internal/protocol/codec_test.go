@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pion/webrtc/v4"
 	"github.com/GuilhermePSF/p2p/internal/protocol"
 	"github.com/GuilhermePSF/p2p/internal/tunnel"
+	"github.com/pion/webrtc/v4"
 )
 
 func TestTokenCodec(t *testing.T) {
@@ -164,7 +164,54 @@ func TestTokenCodec_WhitespaceAndFormatting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TokenToCompressedBytes failed with dirty token: %v", err)
 	}
-	if typeByte != 0x01 {
-		t.Errorf("expected typeByte 0x01, got %x", typeByte)
+	if typeByte != protocol.TokenTypeOffer {
+		t.Errorf("expected TokenTypeOffer, got %x", typeByte)
+	}
+
+	// Non-canonical base64 must be rejected instead of silently truncating bits
+	if _, _, err := protocol.TokenToCompressedBytes("P2P-OFFER-NEWEST-SESSION"); err == nil {
+		t.Fatalf("expected non-canonical token to be rejected by TokenToCompressedBytes")
+	}
+	// Missing prefix must be rejected by Decode
+	if _, err := codec.Decode(strings.TrimPrefix(token, protocol.OfferPrefix)); err == nil {
+		t.Fatalf("expected token without prefix to be rejected by Decode")
+	}
+}
+
+func TestCompactSDP(t *testing.T) {
+	sdp := strings.Join([]string{
+		"v=0",
+		"a=candidate:1 2 UDP 100 1.2.3.4 5000 typ host",      // RTCP component 2 -> drop
+		"a=candidate:2 1 UDP 100 172.17.0.1 5000 typ host",   // docker bridge -> drop
+		"a=candidate:3 1 UDP 100 172.17.0.10 5000 typ host",  // valid IP sharing prefix -> keep
+		"a=candidate:4 1 UDP 100 172.17.0.10 5000 typ host",  // duplicate -> drop
+		"a=candidate:5 1 UDP 100 203.0.113.1 4001 typ srflx", // srflx #1 -> keep
+		"a=candidate:6 1 UDP 100 203.0.113.1 4002 typ srflx", // srflx #2 -> keep
+		"a=candidate:7 1 UDP 100 203.0.113.1 4003 typ srflx", // srflx #3 -> drop
+		"a=candidate:8 1 UDP 100 203.0.113.1 4004 typ host",  // host same IP -> keep
+		"a=candidate:9 1 UDP 100 203.0.113.1 4005 typ host",  // host same IP -> keep
+		"a=candidate:10 1 UDP 100 203.0.113.1 4006 typ host", // host #3 same IP -> keep (only srflx capped)
+	}, "\n")
+
+	out := protocol.CompactSDP(sdp)
+	for _, want := range []string{
+		"172.17.0.10 5000 typ host",
+		"203.0.113.1 4001 typ srflx",
+		"203.0.113.1 4002 typ srflx",
+		"203.0.113.1 4006 typ host",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("expected %q in compacted SDP:\n%s", want, out)
+		}
+	}
+	for _, drop := range []string{
+		"a=candidate:1 2 UDP",
+		"172.17.0.1 5000 typ host",
+		"a=candidate:4 1 UDP",
+		"203.0.113.1 4003 typ srflx",
+	} {
+		if strings.Contains(out, drop) {
+			t.Errorf("expected %q to be dropped from compacted SDP:\n%s", drop, out)
+		}
 	}
 }
