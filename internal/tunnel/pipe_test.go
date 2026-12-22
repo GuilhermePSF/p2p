@@ -79,7 +79,7 @@ func TestTunnelPeer_Lifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("host init failed: %v", err)
 	}
-	if len(token) == 0 {
+	if token == "" {
 		t.Fatal("expected non-empty offer token")
 	}
 

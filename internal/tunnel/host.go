@@ -6,16 +6,15 @@ import (
 	"net"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
-	"github.com/pion/webrtc/v4"
 	"github.com/GuilhermePSF/p2p/internal/logger"
 	"github.com/GuilhermePSF/p2p/internal/metrics"
 	"github.com/GuilhermePSF/p2p/internal/protocol"
+	"github.com/pion/webrtc/v4"
 )
 
-// HostPeer manages the host-side P2P WebRTC session and bridges incoming player streams to the local game.
+// HostPeer manages the host-side P2P WebRTC session and bridges incoming player streams to the local service.
 type HostPeer struct {
 	cfg        HostConfig
 	session    *Session
@@ -46,7 +45,9 @@ func (h *HostPeer) Reset(ctx context.Context) (string, error) {
 	defer h.mu.Unlock()
 
 	if h.session != nil {
-		_ = h.session.Close()
+		if err := h.session.Close(); err != nil {
+			h.log.Debug("Closing previous host session: %v", err)
+		}
 		h.session = nil
 	}
 
@@ -58,17 +59,21 @@ func (h *HostPeer) Reset(ctx context.Context) (string, error) {
 
 	h.setupControlChannel(session)
 	h.setupPlayerChannels(session)
-	h.setupStateMonitoring(session)
+	monitorConnectionState(session, h.stats, h.log, h.cfg.OnConnect, h.cfg.OnDisconnect)
 
 	offer, err := session.CreateOffer()
 	if err != nil {
-		_ = session.Close()
+		if cerr := session.Close(); cerr != nil {
+			h.log.Debug("Closing host session after offer error: %v", cerr)
+		}
 		return "", fmt.Errorf("create offer: %w", err)
 	}
 
 	token, err := h.codec.Encode(*offer)
 	if err != nil {
-		_ = session.Close()
+		if cerr := session.Close(); cerr != nil {
+			h.log.Debug("Closing host session after encode error: %v", cerr)
+		}
 		return "", fmt.Errorf("encode token: %w", err)
 	}
 
@@ -81,7 +86,6 @@ func (h *HostPeer) Init(ctx context.Context) (string, error) {
 	return h.Reset(ctx)
 }
 
-// setupControlChannel initializes the dedicated heartbeat channel for latency tracking.
 func (h *HostPeer) setupControlChannel(session *Session) {
 	ctrlDC, err := session.CreateDataChannel("control")
 	if err != nil {
@@ -95,7 +99,6 @@ func (h *HostPeer) setupControlChannel(session *Session) {
 	})
 }
 
-// setupPlayerChannels listens for incoming player stream channels and bridges them to the local game server.
 func (h *HostPeer) setupPlayerChannels(session *Session) {
 	session.OnDataChannel(func(dc *webrtc.DataChannel) {
 		label := dc.Label()
@@ -106,121 +109,74 @@ func (h *HostPeer) setupPlayerChannels(session *Session) {
 		h.stats.ConnOpened()
 		h.log.Conn("Incoming player connection: %s", label)
 
-		// Set up an incoming message buffer immediately to ensure no initial packets
-		// (such as game protocol handshakes) are lost while the local game server socket is connecting.
-		msgQueue := make(chan []byte, 128)
-		var queueOpen atomic.Bool
-		queueOpen.Store(true)
-
-		dc.OnMessage(func(msg webrtc.DataChannelMessage) {
-			if queueOpen.Load() {
-				dataCopy := make([]byte, len(msg.Data))
-				copy(dataCopy, msg.Data)
-				select {
-				case msgQueue <- dataCopy:
-				default:
-					h.log.Warn("Initial player message queue saturated before TCP socket connected")
-				}
-			}
+		eb := newEarlyBuffer(dc, func() {
+			h.log.Warn("Initial player message queue saturated before TCP socket connected")
 		})
 
 		dc.OnOpen(func() {
-			targetAddr := fmt.Sprintf("127.0.0.1:%d", h.cfg.TargetPort)
-			tcpConn, err := net.DialTimeout("tcp", targetAddr, 2*time.Second)
+			tcpConn, targetAddr, err := h.dialLocalTarget(session.Context())
 			if err != nil {
-				// Attempt IPv6 localhost [::1] in case game server bound to IPv6 loopback
-				targetAddr6 := fmt.Sprintf("[::1]:%d", h.cfg.TargetPort)
-				if conn6, err6 := net.DialTimeout("tcp", targetAddr6, 2*time.Second); err6 == nil {
-					tcpConn = conn6
-					err = nil
-					targetAddr = targetAddr6
-				}
-			}
-			if err != nil {
-				h.log.Error("Failed to connect to local game server (%s): %v", targetAddr, err)
-				if h.cfg.OnTargetRefused != nil {
-					h.cfg.OnTargetRefused(h.cfg.TargetPort, err)
-				}
-				queueOpen.Store(false)
-
-				// Check if the client's initial packet looks like an HTTP request.
-				// If so, return an HTTP 502 Bad Gateway response over the DataChannel
-				// before closing, so curl or browser clients receive a clear diagnostic message.
-				var preBuffered [][]byte
-				for {
-					select {
-					case b := <-msgQueue:
-						preBuffered = append(preBuffered, b)
-					default:
-						goto drainedRefused
-					}
-				}
-			drainedRefused:
-				var isHTTP bool
-				if len(preBuffered) > 0 && len(preBuffered[0]) >= 3 {
-					lead := string(preBuffered[0][:min(10, len(preBuffered[0]))])
-					for _, method := range []string{"GET ", "POST", "HEAD", "PUT ", "DELE", "OPTI"} {
-						if strings.HasPrefix(lead, method) {
-							isHTTP = true
-							break
-						}
-					}
-				}
-
-				if isHTTP {
-					errMsg := fmt.Sprintf("HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\nPlay2P Gateway: Cannot connect to local target port %d on host (connection refused).\nEnsure the target service is running on the host.\n", h.cfg.TargetPort)
-					_ = dc.Send([]byte(errMsg))
-					time.Sleep(50 * time.Millisecond) // Allow SCTP flush
-				}
-
-				_ = dc.Close()
-				h.stats.ConnClosed()
+				h.handleTargetRefused(dc, eb, targetAddr, err)
 				return
 			}
 
-			h.log.Info("Piping player %s <-> local game server %s", label, targetAddr)
+			h.log.Info("Piping player %s <-> local target %s", label, targetAddr)
 			go func() {
 				defer h.stats.ConnClosed()
-				queueOpen.Store(false)
-				var preBuffered [][]byte
-				for {
-					select {
-					case b := <-msgQueue:
-						preBuffered = append(preBuffered, b)
-					default:
-						goto drained
-					}
-				}
-			drained:
-				PipeDataChannelWithInitial(session.Context(), tcpConn, dc, h.stats, false, preBuffered)
+				PipeDataChannelWithInitial(session.Context(), tcpConn, dc, h.stats, false, eb.drain())
 			}()
 		})
 	})
 }
 
-// setupStateMonitoring updates telemetry on connection state changes.
-func (h *HostPeer) setupStateMonitoring(session *Session) {
-	session.OnStateChange(func(state webrtc.PeerConnectionState) {
-		h.log.P2P("P2P Connection State: %s", state.String())
-		h.stats.SetStatus(state.String())
-		if state == webrtc.PeerConnectionStateConnected {
-			if h.cfg.OnConnect != nil {
-				h.cfg.OnConnect()
-			}
+func (h *HostPeer) dialLocalTarget(ctx context.Context) (net.Conn, string, error) {
+	dialer := &net.Dialer{Timeout: 2 * time.Second}
+	targetAddr := fmt.Sprintf("127.0.0.1:%d", h.cfg.TargetPort)
+	tcpConn, err := dialer.DialContext(ctx, "tcp", targetAddr)
+	if err == nil {
+		return tcpConn, targetAddr, nil
+	}
+	// Fallback to IPv6 loopback in case the local service binds only [::1].
+	targetAddr6 := fmt.Sprintf("[::1]:%d", h.cfg.TargetPort)
+	if conn6, err6 := dialer.DialContext(ctx, "tcp", targetAddr6); err6 == nil {
+		return conn6, targetAddr6, nil
+	}
+	return nil, targetAddr, err
+}
+
+func (h *HostPeer) handleTargetRefused(dc *webrtc.DataChannel, eb *earlyBuffer, targetAddr string, dialErr error) {
+	h.log.Error("Failed to connect to local target (%s): %v", targetAddr, dialErr)
+	if h.cfg.OnTargetRefused != nil {
+		h.cfg.OnTargetRefused(h.cfg.TargetPort, dialErr)
+	}
+
+	preBuffered := eb.drainWaitFirst(200 * time.Millisecond)
+	if looksLikeHTTP(preBuffered) {
+		errMsg := fmt.Sprintf("HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\np2p Gateway: Cannot connect to local target port %d on host (connection refused).\nEnsure the target service is running on the host.\n", h.cfg.TargetPort)
+		if err := dc.Send([]byte(errMsg)); err != nil {
+			h.log.Debug("Failed to send 502 response on %s: %v", dc.Label(), err)
+		} else {
+			time.Sleep(50 * time.Millisecond) // Allow SCTP flush before close.
 		}
-		// "Disconnected" is a transient ICE state (a missed connectivity check) that
-		// commonly self-heals; the ICE agent itself escalates it to "Failed" after
-		// its failedTimeout if it doesn't recover. Only Failed/Closed are terminal.
-		if state == webrtc.PeerConnectionStateFailed ||
-			state == webrtc.PeerConnectionStateClosed {
-			if h.cfg.OnDisconnect != nil {
-				h.cfg.OnDisconnect()
-			}
+	}
+
+	if err := dc.Close(); err != nil {
+		h.log.Debug("Failed to close refused data channel %s: %v", dc.Label(), err)
+	}
+	h.stats.ConnClosed()
+}
+
+func looksLikeHTTP(packets [][]byte) bool {
+	if len(packets) == 0 || len(packets[0]) < 3 {
+		return false
+	}
+	lead := string(packets[0][:min(10, len(packets[0]))])
+	for _, method := range []string{"GET ", "POST", "HEAD", "PUT ", "DELE", "OPTI"} {
+		if strings.HasPrefix(lead, method) {
+			return true
 		}
-		if state == webrtc.PeerConnectionStateFailed {
-			h.log.Warn("P2P hole punching failed. Check Windows Defender Firewall or router NAT settings.")
-		}
-	})
+	}
+	return false
 }
 
 // ConnectRemoteAnswer decodes and applies the player's Answer token to complete hole punching.
@@ -241,9 +197,7 @@ func (h *HostPeer) ConnectRemoteAnswer(answerToken string) error {
 }
 
 // Stats returns the active statistics tracker.
-func (h *HostPeer) Stats() *metrics.StatsTracker {
-	return h.stats
-}
+func (h *HostPeer) Stats() *metrics.StatsTracker { return h.stats }
 
 // OfferToken returns the generated offer token.
 func (h *HostPeer) OfferToken() string {

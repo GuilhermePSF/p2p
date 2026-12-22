@@ -2,14 +2,18 @@ package tunnel
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"os"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/pion/webrtc/v4"
 	"github.com/GuilhermePSF/p2p/internal/logger"
+	"github.com/GuilhermePSF/p2p/internal/nat"
+	"github.com/pion/ice/v4"
+	"github.com/pion/webrtc/v4"
 )
 
 // DefaultSTUNServers are reliable, open STUN servers across multiple global providers and ports for NAT hole punching.
@@ -24,26 +28,45 @@ var DefaultSTUNServers = []webrtc.ICEServer{
 	{URLs: []string{"stun:stun.nextcloud.com:443"}}, // Port 443 helps bypass restricted egress firewalls
 }
 
-// Session wraps a Pion WebRTC PeerConnection with clean, high-level lifecycle abstractions.
+// Session wraps a Pion WebRTC PeerConnection with a unified ICE UDP mux and UPnP port mapping.
 type Session struct {
-	pc     *webrtc.PeerConnection
-	log    *logger.Logger
-	ctx    context.Context
-	cancel context.CancelFunc
-	mu     sync.RWMutex
-	closed bool
+	pc       *webrtc.PeerConnection
+	udpMux   ice.UDPMux
+	mapper   *nat.PortMapper
+	upnpDone chan struct{}
+	log      *logger.Logger
+	ctx      context.Context
+	cancel   context.CancelFunc
+	mu       sync.RWMutex
+	closed   bool
 }
 
-// NewSession initializes a WebRTC session configured with STUN servers, UPnP port mapping, and low-latency ICE timeouts.
+// NewSession initializes a WebRTC session configured with STUN servers, a single bound
+// UDP mux port, background UPnP IGD port forwarding for that exact port, and low-latency ICE timeouts.
 func NewSession(ctx context.Context, log *logger.Logger) (*Session, error) {
 	if log == nil {
 		log = logger.DefaultLogger
 	}
-	if ctx == nil {
-		ctx = context.Background()
+	subCtx, cancel := context.WithCancel(ctx)
+
+	lc := &net.ListenConfig{}
+	packetConn, err := lc.ListenPacket(subCtx, "udp", ":0")
+	if err != nil {
+		cancel()
+		return nil, fmt.Errorf("listen ice udp socket: %w", err)
 	}
+	udpConn, ok := packetConn.(*net.UDPConn)
+	if !ok {
+		if cerr := packetConn.Close(); cerr != nil {
+			log.Debug("Closing unexpected packet conn: %v", cerr)
+		}
+		cancel()
+		return nil, fmt.Errorf("unexpected ICE socket type %T", packetConn)
+	}
+	udpMux := webrtc.NewICEUDPMux(nil, udpConn)
 
 	settingEngine := webrtc.SettingEngine{}
+	settingEngine.SetICEUDPMux(udpMux)
 	settingEngine.SetICETimeouts(15*time.Second, 75*time.Second, 2*time.Second)
 	settingEngine.SetSTUNGatherTimeout(3 * time.Second)
 	settingEngine.SetIncludeLoopbackCandidate(true)
@@ -58,8 +81,6 @@ func NewSession(ctx context.Context, log *logger.Logger) (*Session, error) {
 		}
 		return true
 	})
-
-	subCtx, cancel := context.WithCancel(ctx)
 
 	// Prepare ICE servers (default public STUN + optional TURN relay fallback)
 	iceServers := append([]webrtc.ICEServer{}, DefaultSTUNServers...)
@@ -76,16 +97,58 @@ func NewSession(ctx context.Context, log *logger.Logger) (*Session, error) {
 		ICEServers: iceServers,
 	})
 	if err != nil {
+		if cerr := udpMux.Close(); cerr != nil {
+			log.Debug("Closing ICE UDP mux after error: %v", cerr)
+		}
 		cancel()
 		return nil, fmt.Errorf("create peer connection: %w", err)
 	}
 
+	var boundPort int
+	if addr, ok := udpConn.LocalAddr().(*net.UDPAddr); ok {
+		boundPort = addr.Port
+	}
+	mapper := nat.NewPortMapper(log)
+	upnpDone := make(chan struct{})
+	go func() {
+		defer close(upnpDone)
+		if boundPort <= 0 {
+			return
+		}
+		if err := mapper.ForwardPort(subCtx, boundPort); err != nil {
+			log.Debug("UPnP port forwarding error on port %d: %v", boundPort, err)
+		}
+	}()
+
 	return &Session{
-		pc:     pc,
-		log:    log,
-		ctx:    subCtx,
-		cancel: cancel,
+		pc:       pc,
+		udpMux:   udpMux,
+		mapper:   mapper,
+		upnpDone: upnpDone,
+		log:      log,
+		ctx:      subCtx,
+		cancel:   cancel,
 	}, nil
+}
+
+const iceGatherTimeout = 8 * time.Second
+
+// setLocalAndGather sets desc as the local SDP and waits for ICE candidate gathering (up to iceGatherTimeout).
+func (s *Session) setLocalAndGather(desc webrtc.SessionDescription, label string) (*webrtc.SessionDescription, error) {
+	gatherComplete := webrtc.GatheringCompletePromise(s.pc)
+	if err := s.pc.SetLocalDescription(desc); err != nil {
+		return nil, fmt.Errorf("set local %s: %w", label, err)
+	}
+
+	s.log.Info("Gathering STUN & local ICE candidates...")
+	select {
+	case <-gatherComplete:
+		s.log.Info("ICE candidate gathering complete.")
+	case <-time.After(iceGatherTimeout):
+		s.log.Warn("ICE gathering timed out, proceeding with collected candidates.")
+	}
+
+	return s.pc.LocalDescription(), nil
 }
 
 // CreateOffer creates an SDP offer, sets it as local description, and gathers all ICE candidates.
@@ -102,20 +165,7 @@ func (s *Session) CreateOffer() (*webrtc.SessionDescription, error) {
 		return nil, fmt.Errorf("create offer: %w", err)
 	}
 
-	gatherComplete := webrtc.GatheringCompletePromise(s.pc)
-	if err := s.pc.SetLocalDescription(offer); err != nil {
-		return nil, fmt.Errorf("set local description: %w", err)
-	}
-
-	s.log.Info("Gathering STUN & local ICE candidates...")
-	select {
-	case <-gatherComplete:
-		s.log.Info("ICE candidate gathering complete.")
-	case <-time.After(8 * time.Second):
-		s.log.Warn("ICE gathering timed out, proceeding with collected candidates.")
-	}
-
-	return s.pc.LocalDescription(), nil
+	return s.setLocalAndGather(offer, "description")
 }
 
 // ApplyRemoteOffer applies an incoming host offer, creates an answer, and gathers ICE candidates.
@@ -136,20 +186,7 @@ func (s *Session) ApplyRemoteOffer(offer webrtc.SessionDescription) (*webrtc.Ses
 		return nil, fmt.Errorf("create answer: %w", err)
 	}
 
-	gatherComplete := webrtc.GatheringCompletePromise(s.pc)
-	if err := s.pc.SetLocalDescription(answer); err != nil {
-		return nil, fmt.Errorf("set local answer: %w", err)
-	}
-
-	s.log.Info("Gathering STUN & local ICE candidates...")
-	select {
-	case <-gatherComplete:
-		s.log.Info("ICE candidate gathering complete.")
-	case <-time.After(8 * time.Second):
-		s.log.Warn("ICE gathering timed out, proceeding with collected candidates.")
-	}
-
-	return s.pc.LocalDescription(), nil
+	return s.setLocalAndGather(answer, "answer")
 }
 
 // ApplyRemoteAnswer applies the remote answer to complete the P2P connection handshake.
@@ -225,19 +262,34 @@ func (s *Session) IsClosed() bool {
 	return s.closed
 }
 
-// Close closes the underlying peer connection and cancels the session context.
+// Close closes the underlying peer connection, releases the UPnP mapping, and closes the ICE UDP mux.
 func (s *Session) Close() error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
 	if s.closed {
+		s.mu.Unlock()
 		return nil
 	}
 	s.closed = true
 	s.cancel()
+	pc, mux, mapper, upnpDone := s.pc, s.udpMux, s.mapper, s.upnpDone
+	s.mu.Unlock()
 
-	if s.pc != nil {
-		return s.pc.Close()
+	var firstErr error
+	if pc != nil {
+		if err := pc.Close(); err != nil {
+			firstErr = err
+		}
 	}
-	return nil
+	if upnpDone != nil {
+		<-upnpDone
+	}
+	if mapper != nil {
+		mapper.Close()
+	}
+	if mux != nil {
+		if err := mux.Close(); err != nil && !errors.Is(err, net.ErrClosed) && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }

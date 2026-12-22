@@ -3,7 +3,7 @@
 // Key components:
 //   - HostPeer: creates WebRTC offer, waits for answer, and proxies incoming player DataChannels to local game port.
 //   - ClientPeer: connects to WebRTC offer, creates answer, and exposes local TCP listening port for game client.
-//   - PipeDataChannel: bidirectional zero-allocation byte streamer between net.Conn and webrtc.DataChannel.
+//   - PipeDataChannelWithInitial: bidirectional zero-allocation byte streamer between net.Conn and webrtc.DataChannel.
 //   - Heartbeat: dedicated control channel measuring real-time round-trip latency (RTT ping).
 //
 // Performance characteristics:

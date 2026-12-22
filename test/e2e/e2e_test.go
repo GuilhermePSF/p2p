@@ -16,12 +16,12 @@ import (
 )
 
 // startMockTCPEcho starts a TCP echo server to emulate a game server like Minecraft.
-func startMockTCPEcho(t *testing.T) (net.Listener, int) {
+func startMockTCPEcho(t *testing.T) (ln net.Listener, port int) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen mock game server: %v", err)
 	}
-	port := ln.Addr().(*net.TCPAddr).Port
+	port = ln.Addr().(*net.TCPAddr).Port
 
 	go func() {
 		for {

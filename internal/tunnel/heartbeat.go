@@ -3,13 +3,13 @@ package tunnel
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/pion/webrtc/v4"
 	"github.com/GuilhermePSF/p2p/internal/metrics"
+	"github.com/pion/webrtc/v4"
 )
 
 const (
@@ -34,24 +34,22 @@ func StartHeartbeatWithTimeout(ctx context.Context, dc *webrtc.DataChannel, stat
 	var lastPongNano atomic.Int64
 	lastPongNano.Store(time.Now().UnixNano())
 	var timeoutFired atomic.Bool
-	var pongMu sync.Mutex
 
 	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
 		text := string(msg.Data)
-		if strings.HasPrefix(text, pingPrefix) {
-			// Reply with echo timestamp
-			_ = dc.SendText(pongPrefix + text[len(pingPrefix):])
-		} else if strings.HasPrefix(text, pongPrefix) {
-			var sentUnix int64
-			_, _ = fmt.Sscanf(text[len(pongPrefix):], "%d", &sentUnix)
-			if sentUnix > 0 {
-				rtt := time.Since(time.Unix(0, sentUnix)).Milliseconds()
-				stats.SetPing(rtt)
-				pongMu.Lock()
-				lastPongNano.Store(time.Now().UnixNano())
-				timeoutFired.Store(false)
-				pongMu.Unlock()
+		switch {
+		case strings.HasPrefix(text, pingPrefix):
+			if err := dc.SendText(pongPrefix + text[len(pingPrefix):]); err != nil {
+				return
 			}
+		case strings.HasPrefix(text, pongPrefix):
+			sentUnix, err := strconv.ParseInt(text[len(pongPrefix):], 10, 64)
+			if err != nil || sentUnix <= 0 {
+				return
+			}
+			stats.SetPing(time.Since(time.Unix(0, sentUnix)).Milliseconds())
+			lastPongNano.Store(time.Now().UnixNano())
+			timeoutFired.Store(false)
 		}
 	})
 
@@ -60,23 +58,15 @@ func StartHeartbeatWithTimeout(ctx context.Context, dc *webrtc.DataChannel, stat
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			now := time.Now()
-			// Check deadman switch: if no PONG received within HeartbeatTimeout, flag packet loss/unresponsive
-			pongMu.Lock()
-			elapsed := time.Since(time.Unix(0, lastPongNano.Load()))
-			pongMu.Unlock()
-			if elapsed > HeartbeatTimeout {
+			if time.Since(time.Unix(0, lastPongNano.Load())) > HeartbeatTimeout {
 				stats.SetPing(-1)
 				if onTimeout != nil && !timeoutFired.Swap(true) {
 					onTimeout()
 				}
 			}
-			_ = dc.SendText(fmt.Sprintf("%s%d", pingPrefix, now.UnixNano()))
+			if err := dc.SendText(fmt.Sprintf("%s%d", pingPrefix, time.Now().UnixNano())); err != nil {
+				return
+			}
 		}
 	}
-}
-
-// MeasurePing is kept for backward-compatibility.
-func MeasurePing(ctx context.Context, dc *webrtc.DataChannel, stats *metrics.StatsTracker) {
-	StartHeartbeat(ctx, dc, stats)
 }

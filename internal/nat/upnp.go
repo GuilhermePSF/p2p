@@ -7,9 +7,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/GuilhermePSF/p2p/internal/logger"
 	"github.com/huin/goupnp"
 	"github.com/huin/goupnp/dcps/internetgateway1"
-	"github.com/GuilhermePSF/p2p/internal/logger"
 )
 
 // upnpClient represents a generic interface for UPnP WAN connection services.
@@ -29,7 +29,6 @@ type PortMapper struct {
 	clients    []upnpClient
 	mappedPort uint16
 	externalIP string
-	localIP    string
 	closed     bool
 }
 
@@ -65,89 +64,91 @@ func (m *PortMapper) ForwardPort(parentCtx context.Context, port int) error {
 	m.mu.Unlock()
 
 	m.log.Info("UPnP: Searching for local UPnP IGD gateway routers...")
-
-	// Discover WAN IP and PPP connection clients
-	var allClients []upnpClient
-
-	ipClients, _, _ := internetgateway1.NewWANIPConnection1ClientsCtx(ctx)
-	for _, c := range ipClients {
-		allClients = append(allClients, c)
-	}
-
-	pppClients, _, _ := internetgateway1.NewWANPPPConnection1ClientsCtx(ctx)
-	for _, c := range pppClients {
-		allClients = append(allClients, c)
-	}
-
+	allClients := m.discoverClients(ctx)
 	if len(allClients) == 0 {
 		m.log.Debug("UPnP: No UPnP IGD gateway routers discovered (standard on cellular/enterprise networks)")
 		return nil
 	}
 
 	var mappedCount int
-	var extIP string
-
 	for _, client := range allClients {
-		sc := client.GetServiceClient()
-		if sc == nil || sc.Location == nil || sc.Location.Host == "" {
-			continue
+		if m.mapClient(ctx, client, uint16(port)) {
+			mappedCount++
 		}
-
-		// Find which local interface IP routes to this router
-		var localIP string
-		if addr := sc.LocalAddr(); addr != nil && !addr.IsUnspecified() {
-			localIP = addr.String()
-		} else {
-			ip, err := getLocalIPForGateway(sc.Location.Host)
-			if err != nil {
-				m.log.Debug("UPnP: Unable to resolve local interface IP for gateway %s: %v", sc.Location.Host, err)
-				continue
-			}
-			localIP = ip
-		}
-
-		// Request router port forward for UDP
-		leaseDuration := uint32(3600) // 1 hour lease
-		description := "PlayP2P WebRTC Transport"
-
-		err := client.AddPortMappingCtx(
-			ctx,
-			"",            // Wildcard remote host (accept packets from anyone)
-			uint16(port),  // External port
-			"UDP",         // Protocol
-			uint16(port),  // Internal port
-			localIP,       // Internal client IP
-			true,          // Enabled
-			description,   // Port mapping description
-			leaseDuration, // Lease duration in seconds
-		)
-		if err != nil {
-			m.log.Debug("UPnP: Failed to map port %d on gateway %s: %v", port, sc.Location.Host, err)
-			continue
-		}
-
-		// Retrieve external WAN IP if available
-		ip, err := client.GetExternalIPAddressCtx(ctx)
-		if err == nil && ip != "" {
-			extIP = ip
-		}
-
-		m.mu.Lock()
-		m.clients = append(m.clients, client)
-		m.localIP = localIP
-		m.externalIP = extIP
-		m.mu.Unlock()
-
-		mappedCount++
-		m.log.Info("UPnP: Router port %d mapped successfully to %s:%d (WAN IP: %s)", port, localIP, port, extIP)
 	}
-
 	if mappedCount == 0 {
 		m.log.Debug("UPnP: Gateway found but port mapping was declined or not supported")
-		return nil
+	}
+	return nil
+}
+
+func (m *PortMapper) discoverClients(ctx context.Context) []upnpClient {
+	ipClients, ipErrs, err := internetgateway1.NewWANIPConnection1ClientsCtx(ctx)
+	m.logDiscoveryErrors("WANIPConnection1", ipErrs, err)
+
+	pppClients, pppErrs, err := internetgateway1.NewWANPPPConnection1ClientsCtx(ctx)
+	m.logDiscoveryErrors("WANPPPConnection1", pppErrs, err)
+
+	all := make([]upnpClient, 0, len(ipClients)+len(pppClients))
+	for _, c := range ipClients {
+		all = append(all, c)
+	}
+	for _, c := range pppClients {
+		all = append(all, c)
+	}
+	return all
+}
+
+func (m *PortMapper) logDiscoveryErrors(service string, devErrs []error, err error) {
+	if err != nil {
+		m.log.Debug("UPnP: %s discovery failed: %v", service, err)
+	}
+	for _, devErr := range devErrs {
+		if devErr != nil {
+			m.log.Debug("UPnP: %s device error: %v", service, devErr)
+		}
+	}
+}
+
+func (m *PortMapper) mapClient(ctx context.Context, client upnpClient, port uint16) bool {
+	sc := client.GetServiceClient()
+	if sc == nil || sc.Location == nil || sc.Location.Host == "" {
+		return false
 	}
 
-	return nil
+	localIP, err := resolveLocalIP(ctx, sc, m.log)
+	if err != nil {
+		m.log.Debug("UPnP: Unable to resolve local interface IP for gateway %s: %v", sc.Location.Host, err)
+		return false
+	}
+
+	const leaseDuration = uint32(3600) // 1 hour lease
+	if err := client.AddPortMappingCtx(ctx, "", port, "UDP", port, localIP, true, "p2p WebRTC Transport", leaseDuration); err != nil {
+		m.log.Debug("UPnP: Failed to map port %d on gateway %s: %v", port, sc.Location.Host, err)
+		return false
+	}
+
+	var extIP string
+	if ip, err := client.GetExternalIPAddressCtx(ctx); err != nil {
+		m.log.Debug("UPnP: Failed to query external IP from gateway %s: %v", sc.Location.Host, err)
+	} else if ip != "" {
+		extIP = ip
+	}
+
+	m.mu.Lock()
+	m.clients = append(m.clients, client)
+	m.externalIP = extIP
+	m.mu.Unlock()
+
+	m.log.Info("UPnP: Router port %d mapped successfully to %s:%d (WAN IP: %s)", port, localIP, port, extIP)
+	return true
+}
+
+func resolveLocalIP(ctx context.Context, sc *goupnp.ServiceClient, log *logger.Logger) (string, error) {
+	if addr := sc.LocalAddr(); addr != nil && !addr.IsUnspecified() {
+		return addr.String(), nil
+	}
+	return getLocalIPForGateway(ctx, sc.Location.Host, log)
 }
 
 // ExternalIP returns the external WAN IP discovered via UPnP, or empty string if unavailable.
@@ -182,12 +183,17 @@ func (m *PortMapper) Close() {
 }
 
 // getLocalIPForGateway determines the local outbound IPv4 address that communicates with the given gateway.
-func getLocalIPForGateway(gatewayHost string) (string, error) {
-	conn, err := net.DialTimeout("udp", gatewayHost, 500*time.Millisecond)
+func getLocalIPForGateway(ctx context.Context, gatewayHost string, log *logger.Logger) (string, error) {
+	dialer := &net.Dialer{Timeout: 500 * time.Millisecond}
+	conn, err := dialer.DialContext(ctx, "udp", gatewayHost)
 	if err != nil {
 		return "", err
 	}
-	defer conn.Close()
+	defer func() {
+		if cerr := conn.Close(); cerr != nil {
+			log.Debug("UPnP: Closing probe socket for %s: %v", gatewayHost, cerr)
+		}
+	}()
 
 	localAddr, ok := conn.LocalAddr().(*net.UDPAddr)
 	if !ok {
