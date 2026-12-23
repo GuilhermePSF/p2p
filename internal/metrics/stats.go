@@ -1,7 +1,6 @@
 package metrics
 
 import (
-	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -141,29 +140,4 @@ func (s *StatsTracker) Snapshot() StatsSnapshot {
 		Uptime:          time.Since(s.startedAt),
 		Status:          st,
 	}
-}
-
-// FormatBytes formats byte count to human-readable strings.
-func FormatBytes(b uint64) string {
-	const unit = 1024
-	if b < unit {
-		return fmt.Sprintf("%d B", b)
-	}
-	div, exp := uint64(unit), 0
-	for n := b / unit; n >= unit; n /= unit {
-		div *= unit
-		exp++
-	}
-	units := []string{"KB", "MB", "GB", "TB"}
-	return fmt.Sprintf("%.2f %s", float64(b)/float64(div), units[exp])
-}
-
-// FormatRate formats transfer rate bytes/s to human-readable strings.
-func FormatRate(rate float64) string {
-	if rate < 1024 {
-		return fmt.Sprintf("%.0f B/s", rate)
-	} else if rate < 1024*1024 {
-		return fmt.Sprintf("%.1f KB/s", rate/1024)
-	}
-	return fmt.Sprintf("%.2f MB/s", rate/(1024*1024))
 }

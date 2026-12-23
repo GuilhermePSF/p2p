@@ -9,11 +9,11 @@ import (
 	"time"
 
 	"github.com/GuilhermePSF/p2p/internal/logger"
-	"github.com/GuilhermePSF/p2p/internal/metrics"
 	"github.com/GuilhermePSF/p2p/internal/signaling"
-	"github.com/GuilhermePSF/p2p/internal/sys"
 	"github.com/GuilhermePSF/p2p/internal/tunnel"
 )
+
+const defaultPort = 25565
 
 // HostConfig holds parameters for hosting a P2P tunnel.
 type HostConfig struct {
@@ -30,12 +30,12 @@ type JoinConfig struct {
 	PeerIP    string `json:"peer_ip,omitempty"`
 }
 
-// SessionState represents the current snapshot of the network tunnel.
+// SessionState is a thread-safe snapshot of the current session.
 type SessionState struct {
-	Mode        string  `json:"mode"`        // "idle", "hosting", "joined"
-	Role        string  `json:"role"`        // "", "host", "player"
-	Room        string  `json:"room"`        // e.g. "SOLAR-FALCON-7"
-	TargetPort  int     `json:"target_port"` // 25565
+	Mode        string  `json:"mode"` // "idle", "hosting", "joined"
+	Role        string  `json:"role"` // "", "host", "player"
+	Room        string  `json:"room"`
+	TargetPort  int     `json:"target_port"`
 	Hostname    string  `json:"hostname"`
 	Connected   bool    `json:"connected"`
 	RTTMs       int64   `json:"rtt_ms"`
@@ -44,377 +44,225 @@ type SessionState struct {
 	Connections int     `json:"connections"`
 }
 
-// Event represents a push notification emitted by the Engine.
+// Event is a push notification emitted by the Engine.
 type Event struct {
-	Type      string       `json:"type"` // "state_changed", "stats", "connected", "disconnected", "error"
+	Type      string       `json:"type"` // "state_changed", "stats", "connected", "disconnected", "target_refused"
 	State     SessionState `json:"state"`
 	Message   string       `json:"message,omitempty"`
 	Timestamp int64        `json:"timestamp"`
 }
 
-// Engine defines the UI-agnostic Facade interface for all PlayP2P operations.
+// Engine is the UI-agnostic facade driving the CLI and GUI in-process.
 type Engine interface {
-	// Host initiates hosting a tunnel room.
 	Host(ctx context.Context, cfg HostConfig) (*SessionState, error)
-
-	// Join connects to an existing room hosted by a peer.
 	Join(ctx context.Context, cfg JoinConfig) (*SessionState, error)
-
-	// Disconnect stops active tunnels and resets the engine to idle.
 	Disconnect(ctx context.Context) error
-
-	// Status returns a thread-safe snapshot of the current session state.
 	Status() SessionState
-
-	// Subscribe registers an event channel for push notifications. Returns an unsubscribe func.
 	Subscribe() (<-chan Event, func())
-
-	// Probe checks if a remote room code is actively advertised on the signaling mesh.
-	Probe(ctx context.Context, roomCode string) (bool, int64, error)
-
-	// Shutdown terminates the engine and optionally kills other lingering instances.
-	Shutdown(killAll bool) error
+	Probe(ctx context.Context, roomCode, password string) (bool, int64, error)
+	Shutdown() error
 }
 
 type defaultEngine struct {
-	mu          sync.RWMutex
-	log         *logger.Logger
-	hostPeer    *tunnel.HostPeer
-	clientPeer  *tunnel.ClientPeer
-	dhtSignaler *signaling.RoomSignaler
-	state       SessionState
-	password    string
-	generation  int64
+	mu       sync.RWMutex
+	log      *logger.Logger
+	signaler *signaling.RoomSignaler
+	peer     tunnel.TunnelPeer
+	cancel   context.CancelFunc
+	gen      uint64
+	password string
+	state    SessionState
 
-	subsMu sync.Mutex
-	subs   map[chan Event]struct{}
-
-	cancelHost context.CancelFunc
-	cancelJoin context.CancelFunc
-
-	statsTicker  *time.Ticker
+	events       *broadcaster
 	statsStop    chan struct{}
 	shutdownOnce sync.Once
 }
 
-// NewEngine constructs a new Facade Engine instance.
+// NewEngine constructs a new in-process Engine.
 func NewEngine(l *logger.Logger) Engine {
 	if l == nil {
 		l = logger.DefaultLogger
 	}
-
 	hostname, err := os.Hostname()
-	if err != nil || hostname == "" {
-		hostname = "PlayP2P-PC"
+	if err != nil {
+		l.Debug("Failed to read hostname: %v", err)
+		hostname = "p2p-pc"
+	} else if hostname == "" {
+		hostname = "p2p-pc"
 	}
 
 	e := &defaultEngine{
-		log:  l,
-		subs: make(map[chan Event]struct{}),
+		log:    l,
+		events: newBroadcaster(),
 		state: SessionState{
 			Mode:       "idle",
 			Hostname:   hostname,
-			TargetPort: 25565,
+			TargetPort: defaultPort,
 		},
 		statsStop: make(chan struct{}),
 	}
-
 	go e.runStatsLoop()
-
 	return e
 }
 
-func isValidRoomCode(room string) bool {
-	if len(room) == 0 || len(room) > 32 {
-		return false
-	}
-	for _, c := range room {
-		if !((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
-			return false
-		}
-	}
-	return true
-}
-
-func (e *defaultEngine) getDHTSignalerLocked() (*signaling.RoomSignaler, error) {
-	if e.dhtSignaler != nil {
-		return e.dhtSignaler, nil
-	}
-	s, err := signaling.NewRoomSignaler(e.log)
+func (e *defaultEngine) Host(ctx context.Context, cfg HostConfig) (*SessionState, error) {
+	port := normalizePort(cfg.TargetPort)
+	room, err := normalizeRoom(cfg.RoomCode, true)
 	if err != nil {
 		return nil, err
-	}
-	e.dhtSignaler = s
-	return s, nil
-}
-
-func (e *defaultEngine) Host(ctx context.Context, cfg HostConfig) (*SessionState, error) {
-	port := cfg.TargetPort
-	if port <= 0 || port > 65535 {
-		port = 25565
-	}
-
-	room := strings.ToUpper(strings.TrimSpace(cfg.RoomCode))
-	if room != "" {
-		if !isValidRoomCode(room) {
-			return nil, fmt.Errorf("invalid room code format: must be alphanumeric, hyphens, or underscores")
-		}
-	} else {
-		room = signaling.GenerateRandomRoomCode()
 	}
 
 	e.mu.Lock()
 	if e.state.Mode == "joined" {
+		active := e.state.Room
 		e.mu.Unlock()
-		return nil, fmt.Errorf("daemon is currently joined to room [%s]. Disconnect first or use a separate daemon instance", e.state.Room)
+		return nil, fmt.Errorf("engine is already joined to room [%s]; disconnect first", active)
 	}
-	e.cleanupLocked()
+	e.teardownLocked()
+	gen := e.gen
 
-	hostCtx, cancelHost := context.WithCancel(context.Background())
-	e.cancelHost = cancelHost
-
-	hp := tunnel.NewHostPeer(tunnel.HostConfig{
-		TargetPort: port,
-		Logger:     e.log,
-		OnConnect: func() {
-			e.handlePeerConnect()
-		},
-		OnDisconnect: func() {
-			e.handlePeerDisconnect()
-		},
-		OnTargetRefused: func(targetPort int, err error) {
-			e.mu.RLock()
-			st := e.state
-			e.mu.RUnlock()
-			e.broadcast(Event{
-				Type:      "target_refused",
-				State:     st,
-				Message:   fmt.Sprintf("cannot connect to local port %d (%v)", targetPort, err),
-				Timestamp: time.Now().Unix(),
-			})
-		},
-	})
-	e.hostPeer = hp
-
-	signaler, err := e.getDHTSignalerLocked()
+	signaler, err := e.getSignalerLocked()
 	if err != nil {
 		e.mu.Unlock()
-		return nil, fmt.Errorf("failed to initialize BitTorrent DHT: %w", err)
+		return nil, fmt.Errorf("init signaling: %w", err)
 	}
 
+	hostCtx, cancelHost := context.WithCancel(context.WithoutCancel(ctx))
+	e.cancel = cancelHost
+	e.password = cfg.Password
+
+	onConnect, onDisconnect := e.peerCallbacks(hostCtx, gen)
+	hp := tunnel.NewHostPeer(tunnel.HostConfig{
+		TargetPort:   port,
+		Logger:       e.log,
+		OnConnect:    onConnect,
+		OnDisconnect: onDisconnect,
+		OnTargetRefused: func(targetPort int, dialErr error) {
+			e.emit("target_refused", fmt.Sprintf("cannot connect to local port %d (%v)", targetPort, dialErr))
+		},
+	})
+	e.peer = hp
+
+	e.resetStateLocked()
 	e.state.Mode = "hosting"
 	e.state.Role = "host"
 	e.state.Room = room
 	e.state.TargetPort = port
-	e.password = cfg.Password
-	e.state.Connected = false
-	e.state.Connections = 0
-	e.state.RTTMs = 0
-	e.state.RXRateKBps = 0
-	e.state.TXRateKBps = 0
-
-	stateCopy := e.state
+	st := e.state
 	e.mu.Unlock()
-	e.broadcast(Event{Type: "state_changed", State: stateCopy, Timestamp: time.Now().Unix()})
+
+	e.events.publish(newEvent("state_changed", &st, ""))
 
 	token, err := hp.Init(ctx)
 	if err != nil {
-		_ = e.Disconnect(context.Background())
-		return nil, fmt.Errorf("failed to initialize host peer: %w", err)
+		e.failSetup(ctx, "init host peer", err)
+		return nil, fmt.Errorf("init host peer: %w", err)
 	}
-
 	if err := signaler.PublishOffer(ctx, room, cfg.Password, token); err != nil {
-		_ = e.Disconnect(context.Background())
-		return nil, fmt.Errorf("failed to publish offer to DHT: %w", err)
+		e.failSetup(ctx, "publish offer", err)
+		return nil, fmt.Errorf("publish offer: %w", err)
 	}
 
-	// Background worker waiting for remote answer tokens
-	go func(targetRoom, password string, peer *tunnel.HostPeer, ctx context.Context) {
-		var lastAnswer string
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			default:
-			}
+	go e.runAnswerLoop(hostCtx, gen, room, cfg.Password, hp, signaler)
 
-			waitCtx, waitCancel := context.WithTimeout(ctx, 5*time.Minute)
-			ans, err := signaler.WaitForAnswer(waitCtx, targetRoom, password)
-			waitCancel()
-
-			if err != nil {
-				if ctx.Err() != nil {
-					return
-				}
-				continue
-			}
-
-			if ans == lastAnswer {
-				time.Sleep(2 * time.Second)
-				continue
-			}
-
-			// Re-acquire lock and verify hostPeer hasn't been replaced/closed
-			e.mu.Lock()
-			if e.hostPeer != peer {
-				e.mu.Unlock()
-				return
-			}
-			e.mu.Unlock()
-
-			if err := peer.ConnectRemoteAnswer(ans); err != nil {
-				e.log.Warn("Applying answer notice: %v", err)
-			} else {
-				lastAnswer = ans
-				e.log.Info("Player answer applied! Direct WebRTC peer handshake active.")
-			}
-
-			time.Sleep(2 * time.Second)
-		}
-	}(room, cfg.Password, hp, hostCtx)
-
-	e.mu.RLock()
-	current := e.state
-	e.mu.RUnlock()
-	return &current, nil
+	return e.statusPtr(), nil
 }
 
 func (e *defaultEngine) Join(ctx context.Context, cfg JoinConfig) (*SessionState, error) {
-	port := cfg.LocalPort
-	if port <= 0 || port > 65535 {
-		port = 25565
-	}
-
-	room := strings.ToUpper(strings.TrimSpace(cfg.RoomCode))
-	if !isValidRoomCode(room) {
-		return nil, fmt.Errorf("invalid room code format: must be alphanumeric, hyphens, or underscores")
+	port := normalizePort(cfg.LocalPort)
+	room, err := normalizeRoom(cfg.RoomCode, false)
+	if err != nil {
+		return nil, err
 	}
 
 	e.mu.Lock()
 	if e.state.Mode == "hosting" {
+		active := e.state.Room
 		e.mu.Unlock()
-		return nil, fmt.Errorf("daemon is currently hosting room [%s]. Disconnect first or use a separate daemon instance", e.state.Room)
+		return nil, fmt.Errorf("engine is already hosting room [%s]; disconnect first", active)
 	}
-	e.cleanupLocked()
-	joinGeneration := e.generation
+	e.teardownLocked()
+	gen := e.gen
 
-	signaler, err := e.getDHTSignalerLocked()
+	signaler, err := e.getSignalerLocked()
 	if err != nil {
 		e.mu.Unlock()
-		return nil, fmt.Errorf("failed to initialize BitTorrent DHT: %w", err)
+		return nil, fmt.Errorf("init signaling: %w", err)
 	}
 
+	e.resetStateLocked()
 	e.state.Mode = "joined"
 	e.state.Role = "player"
 	e.state.Room = room
 	e.state.TargetPort = port
-	e.state.Connected = false
-	e.state.Connections = 0
-	e.state.RTTMs = 0
-	e.state.RXRateKBps = 0
-	e.state.TXRateKBps = 0
-
-	stateCopy := e.state
+	st := e.state
 	e.mu.Unlock()
-	e.broadcast(Event{Type: "state_changed", State: stateCopy, Timestamp: time.Now().Unix()})
 
-	// Locate offer on the signaling mesh (up to 60s timeout)
-	dhtCtx, cancelDHT := context.WithTimeout(ctx, 60*time.Second)
-	defer cancelDHT()
+	e.events.publish(newEvent("state_changed", &st, ""))
 
 	var peerIPs []string
-	if strings.TrimSpace(cfg.PeerIP) != "" {
-		peerIPs = append(peerIPs, strings.TrimSpace(cfg.PeerIP))
+	if ip := strings.TrimSpace(cfg.PeerIP); ip != "" {
+		peerIPs = append(peerIPs, ip)
 	}
 
-	offerToken, err := signaler.GetOffer(dhtCtx, room, cfg.Password, peerIPs...)
+	offerCtx, cancelOffer := context.WithTimeout(ctx, 60*time.Second)
+	offerToken, err := signaler.GetOffer(offerCtx, room, cfg.Password, peerIPs...)
+	cancelOffer()
 	if err != nil {
-		_ = e.Disconnect(context.Background())
+		e.failSetup(ctx, "resolve offer", err)
 		return nil, fmt.Errorf("room [%s] not found on network: %w", room, err)
 	}
 
-	// The tunnel must outlive this request's ctx (which may carry a short
-	// caller-side timeout, e.g. the GUI's 65s join deadline) — decoupled here
-	// the same way Host() decouples hostCtx, so the session doesn't get torn
-	// down the moment Join() returns.
-	joinCtx, cancelJoin := context.WithCancel(context.Background())
+	// Decouple tunnel lifetime from the caller's join timeout.
+	joinCtx, cancelJoin := context.WithCancel(context.WithoutCancel(ctx))
 
 	e.mu.Lock()
-	// Verify generation hasn't changed (concurrent Disconnect didn't occur)
-	if e.generation != joinGeneration {
+	if e.gen != gen {
 		e.mu.Unlock()
 		cancelJoin()
-		return nil, fmt.Errorf("join operation cancelled: engine state changed during offer retrieval")
+		return nil, fmt.Errorf("join canceled: session state changed during offer lookup")
 	}
-	e.cancelJoin = cancelJoin
+	onConnect, onDisconnect := e.peerCallbacks(joinCtx, gen)
 	cp := tunnel.NewClientPeer(tunnel.ClientConfig{
-		LocalPort:  port,
-		OfferToken: offerToken,
-		Logger:     e.log,
-		OnConnect: func() {
-			e.handlePeerConnect()
-		},
-		OnDisconnect: func() {
-			e.handlePeerDisconnect()
-		},
+		LocalPort:    port,
+		OfferToken:   offerToken,
+		Logger:       e.log,
+		OnConnect:    onConnect,
+		OnDisconnect: onDisconnect,
 	})
-	e.clientPeer = cp
+	e.cancel = cancelJoin
+	e.peer = cp
 	e.mu.Unlock()
 
 	ansToken, err := cp.Init(joinCtx)
 	if err != nil {
-		_ = e.Disconnect(context.Background())
-		return nil, fmt.Errorf("failed to initialize client peer: %w", err)
+		e.failSetup(ctx, "init client peer", err)
+		return nil, fmt.Errorf("init client peer: %w", err)
 	}
+
+	// Reflect any fallback port selected by ClientPeer.
+	e.mu.Lock()
+	if e.gen == gen {
+		e.state.TargetPort = cp.BoundPort()
+	}
+	e.mu.Unlock()
 
 	if err := signaler.PublishAnswer(ctx, room, cfg.Password, ansToken, peerIPs...); err != nil {
-		e.log.Warn("Failed to announce answer to DHT: %v", err)
+		e.log.Warn("Failed to publish answer: %v", err)
 	}
 
-	e.mu.RLock()
-	st := e.state
-	e.mu.RUnlock()
-
-	return &st, nil
+	return e.statusPtr(), nil
 }
 
-func (e *defaultEngine) Disconnect(ctx context.Context) error {
+func (e *defaultEngine) Disconnect(_ context.Context) error {
 	e.mu.Lock()
-	defer e.mu.Unlock()
-
-	e.cleanupLocked()
-	e.state.Mode = "idle"
-	e.state.Role = ""
-	e.state.Room = ""
-	e.state.Connected = false
-	e.state.Connections = 0
-	e.state.RTTMs = 0
-	e.state.RXRateKBps = 0
-	e.state.TXRateKBps = 0
-
+	e.teardownLocked()
+	e.resetStateLocked()
 	st := e.state
-	go e.broadcast(Event{Type: "disconnected", State: st, Message: "Disconnected", Timestamp: time.Now().Unix()})
-	return nil
-}
+	e.mu.Unlock()
 
-func (e *defaultEngine) cleanupLocked() {
-	e.generation++
-	if e.cancelHost != nil {
-		e.cancelHost()
-		e.cancelHost = nil
-	}
-	if e.cancelJoin != nil {
-		e.cancelJoin()
-		e.cancelJoin = nil
-	}
-	if e.hostPeer != nil {
-		e.hostPeer.Close()
-		e.hostPeer = nil
-	}
-	if e.clientPeer != nil {
-		e.clientPeer.Close()
-		e.clientPeer = nil
-	}
+	e.events.publish(newEvent("disconnected", &st, "Disconnected"))
+	return nil
 }
 
 func (e *defaultEngine) Status() SessionState {
@@ -423,50 +271,170 @@ func (e *defaultEngine) Status() SessionState {
 	return e.state
 }
 
-func (e *defaultEngine) Subscribe() (<-chan Event, func()) {
-	ch := make(chan Event, 64)
-	e.subsMu.Lock()
-	e.subs[ch] = struct{}{}
-	e.subsMu.Unlock()
-
-	// Immediately push current state
-	e.mu.RLock()
-	st := e.state
-	e.mu.RUnlock()
-	ch <- Event{Type: "state_changed", State: st, Timestamp: time.Now().Unix()}
-
-	unsub := func() {
-		e.subsMu.Lock()
-		_, exists := e.subs[ch]
-		if exists {
-			delete(e.subs, ch)
-		}
-		e.subsMu.Unlock()
-		if exists {
-			close(ch)
-		}
-	}
-
-	return ch, unsub
+func (e *defaultEngine) Subscribe() (ch <-chan Event, unsub func()) {
+	st := e.Status()
+	return e.events.subscribe(newEvent("state_changed", &st, ""))
 }
 
-func (e *defaultEngine) broadcast(ev Event) {
-	e.subsMu.Lock()
-	defer e.subsMu.Unlock()
+func (e *defaultEngine) Probe(ctx context.Context, roomCode, password string) (active bool, latencyMs int64, err error) {
+	room, err := normalizeRoom(roomCode, false)
+	if err != nil {
+		return false, 0, err
+	}
 
-	for ch := range e.subs {
-		func() {
-			defer func() {
-				if recover() != nil {
-					// Channel was closed; skip this subscriber
+	e.mu.Lock()
+	signaler, err := e.getSignalerLocked()
+	e.mu.Unlock()
+	if err != nil {
+		return false, 0, fmt.Errorf("init signaling: %w", err)
+	}
+
+	start := time.Now()
+	token, err := signaler.GetOffer(ctx, room, password)
+	latencyMs = time.Since(start).Milliseconds()
+	if err != nil {
+		return false, latencyMs, err
+	}
+	if token == "" {
+		return false, latencyMs, fmt.Errorf("room offer not found")
+	}
+	return true, latencyMs, nil
+}
+
+func (e *defaultEngine) Shutdown() error {
+	var shutdownErr error
+	e.shutdownOnce.Do(func() {
+		if err := e.Disconnect(context.Background()); err != nil {
+			shutdownErr = err
+		}
+
+		e.mu.Lock()
+		sig := e.signaler
+		e.signaler = nil
+		e.mu.Unlock()
+
+		if sig != nil {
+			if err := sig.Close(); err != nil {
+				e.log.Debug("Closing signaler: %v", err)
+				if shutdownErr == nil {
+					shutdownErr = err
 				}
-			}()
-			select {
-			case ch <- ev:
-			default:
-				// Non-blocking drop if consumer buffer is saturated
 			}
-		}()
+		}
+		close(e.statsStop)
+	})
+	return shutdownErr
+}
+
+func (e *defaultEngine) peerCallbacks(sessionCtx context.Context, gen uint64) (onConnect, onDisconnect func()) {
+	onConnect = func() {
+		e.mu.Lock()
+		if e.gen != gen || e.state.Connected {
+			e.mu.Unlock()
+			return
+		}
+		e.state.Connected = true
+		e.state.Connections = 1
+		st := e.state
+		e.mu.Unlock()
+
+		e.log.Info("Peer connected! Direct P2P tunnel active.")
+		e.events.publish(newEvent("connected", &st, "Connected to peer"))
+	}
+
+	onDisconnect = func() {
+		e.mu.Lock()
+		if e.gen != gen || !e.state.Connected {
+			e.mu.Unlock()
+			return
+		}
+		e.state.Connected = false
+		e.state.Connections = 0
+		e.state.RTTMs = -1
+		st := e.state
+		hp, isHost := e.peer.(*tunnel.HostPeer)
+		sig := e.signaler
+		pwd := e.password
+		e.mu.Unlock()
+
+		e.log.Info("Peer disconnected. Tunnel inactive.")
+		e.events.publish(newEvent("disconnected", &st, "Peer disconnected"))
+
+		if st.Mode == "hosting" && isHost && hp != nil && sig != nil {
+			go e.rearmHost(sessionCtx, gen, st.Room, pwd, hp, sig)
+		}
+	}
+	return onConnect, onDisconnect
+}
+
+func (e *defaultEngine) rearmHost(parentCtx context.Context, gen uint64, room, password string, hp *tunnel.HostPeer, sig *signaling.RoomSignaler) {
+	e.log.Info("Re-arming host session for room [%s]...", room)
+	ctx, cancel := context.WithTimeout(parentCtx, 15*time.Second)
+	defer cancel()
+
+	e.mu.RLock()
+	stillActive := e.gen == gen && e.peer == hp
+	e.mu.RUnlock()
+	if !stillActive {
+		return
+	}
+
+	newToken, err := hp.Reset(ctx)
+	if err != nil {
+		e.log.Warn("Re-arm host session error: %v", err)
+		return
+	}
+
+	// Re-check generation before publishing so a concurrent Disconnect never leaves a zombie offer.
+	e.mu.RLock()
+	stillActive = e.gen == gen && e.peer == hp
+	e.mu.RUnlock()
+	if !stillActive {
+		return
+	}
+
+	if err := sig.PublishOffer(ctx, room, password, newToken); err != nil {
+		e.log.Warn("Re-publish offer error: %v", err)
+		return
+	}
+	e.log.Info("Host re-armed and ready for next connection.")
+}
+
+func (e *defaultEngine) runAnswerLoop(ctx context.Context, gen uint64, room, password string, hp *tunnel.HostPeer, sig *signaling.RoomSignaler) {
+	var lastAnswer string
+	for ctx.Err() == nil {
+		waitCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		ans, err := sig.WaitForAnswer(waitCtx, room, password)
+		cancel()
+
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			continue
+		}
+		if ans != lastAnswer {
+			e.mu.RLock()
+			stillActive := e.gen == gen && e.peer == hp
+			e.mu.RUnlock()
+			if !stillActive {
+				return
+			}
+			if err := hp.ConnectRemoteAnswer(ans); err != nil {
+				e.log.Warn("Applying answer notice: %v", err)
+			} else {
+				lastAnswer = ans
+				e.log.Info("Peer answer applied! Direct WebRTC handshake active.")
+			}
+		}
+
+		t := time.NewTimer(2 * time.Second)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
 	}
 }
 
@@ -480,18 +448,11 @@ func (e *defaultEngine) runStatsLoop() {
 			return
 		case <-ticker.C:
 			e.mu.Lock()
-			if !e.state.Connected {
+			if !e.state.Connected || e.peer == nil {
 				e.mu.Unlock()
 				continue
 			}
-
-			var tracker *metrics.StatsTracker
-			if e.hostPeer != nil {
-				tracker = e.hostPeer.Stats()
-			} else if e.clientPeer != nil {
-				tracker = e.clientPeer.Stats()
-			}
-
+			tracker := e.peer.Stats()
 			if tracker != nil {
 				tracker.Tick()
 				snap := tracker.Snapshot()
@@ -499,115 +460,83 @@ func (e *defaultEngine) runStatsLoop() {
 				e.state.TXRateKBps = snap.UpstreamRate / 1024.0
 				e.state.RTTMs = snap.PingMs
 			}
-
 			st := e.state
 			e.mu.Unlock()
 
-			e.broadcast(Event{Type: "stats", State: st, Timestamp: time.Now().Unix()})
+			e.events.publish(newEvent("stats", &st, ""))
 		}
 	}
 }
 
-func (e *defaultEngine) Shutdown(killAll bool) error {
-	e.shutdownOnce.Do(func() {
-		_ = e.Disconnect(context.Background())
+func (e *defaultEngine) getSignalerLocked() (*signaling.RoomSignaler, error) {
+	if e.signaler != nil {
+		return e.signaler, nil
+	}
+	s, err := signaling.NewRoomSignaler(e.log)
+	if err != nil {
+		return nil, err
+	}
+	e.signaler = s
+	return s, nil
+}
 
-		e.mu.Lock()
-		if e.dhtSignaler != nil {
-			e.dhtSignaler.Close()
-			e.dhtSignaler = nil
+func (e *defaultEngine) teardownLocked() {
+	e.gen++
+	if e.cancel != nil {
+		e.cancel()
+		e.cancel = nil
+	}
+	if e.peer != nil {
+		if err := e.peer.Close(); err != nil {
+			e.log.Debug("Closing peer during teardown: %v", err)
 		}
-		e.mu.Unlock()
-
-		close(e.statsStop)
-	})
-
-	if killAll {
-		sys.KillOtherInstances()
+		e.peer = nil
 	}
-
-	return nil
+	e.password = ""
 }
 
-func (e *defaultEngine) handlePeerConnect() {
-	e.mu.Lock()
-	if e.state.Connected {
-		e.mu.Unlock()
-		return
-	}
-	e.state.Connected = true
-	e.state.Connections = 1
-	st := e.state
-	e.mu.Unlock()
-
-	e.log.Info("Peer connected! Direct P2P tunnel active.")
-	e.broadcast(Event{Type: "connected", State: st, Message: "Connected to peer", Timestamp: time.Now().Unix()})
-}
-
-func (e *defaultEngine) handlePeerDisconnect() {
-	e.mu.Lock()
-	if !e.state.Connected {
-		e.mu.Unlock()
-		return
-	}
+func (e *defaultEngine) resetStateLocked() {
+	e.state.Mode = "idle"
+	e.state.Role = ""
+	e.state.Room = ""
 	e.state.Connected = false
 	e.state.Connections = 0
-	e.state.RTTMs = -1
-	st := e.state
-	mode := e.state.Mode
-	room := e.state.Room
-	hp := e.hostPeer
-	signaler := e.dhtSignaler
-	password := e.password
-	e.mu.Unlock()
+	e.state.RTTMs = 0
+	e.state.RXRateKBps = 0
+	e.state.TXRateKBps = 0
+}
 
-	e.log.Info("Peer disconnected. Tunnel inactive.")
-	e.broadcast(Event{Type: "disconnected", State: st, Message: "Peer disconnected", Timestamp: time.Now().Unix()})
-
-	// If hosting, automatically re-arm the host peer so new/retrying players can connect
-	if mode == "hosting" && hp != nil && signaler != nil {
-		go func() {
-			e.log.Info("Re-arming host peer session for room [%s]...", room)
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer cancel()
-			newToken, err := hp.Reset(ctx)
-			if err != nil {
-				e.log.Warn("Re-arm host session error: %v", err)
-				return
-			}
-			if err := signaler.PublishOffer(ctx, room, password, newToken); err != nil {
-				e.log.Warn("Re-publish offer error: %v", err)
-				return
-			}
-			e.log.Info("Host peer successfully re-armed! Ready for next player connection.")
-		}()
+func (e *defaultEngine) failSetup(ctx context.Context, stage string, cause error) {
+	e.log.Debug("Setup failed at %s: %v", stage, cause)
+	if err := e.Disconnect(context.WithoutCancel(ctx)); err != nil {
+		e.log.Debug("Disconnect after failed %s: %v", stage, err)
 	}
 }
 
-func (e *defaultEngine) Probe(ctx context.Context, roomCode string) (bool, int64, error) {
-	room := strings.ToUpper(strings.TrimSpace(roomCode))
-	if !isValidRoomCode(room) {
-		return false, 0, fmt.Errorf("invalid room code format: must be alphanumeric, hyphens, or underscores")
-	}
+func (e *defaultEngine) emit(evType, msg string) {
+	st := e.Status()
+	e.events.publish(newEvent(evType, &st, msg))
+}
 
-	e.mu.Lock()
-	signaler, err := e.getDHTSignalerLocked()
-	if err != nil {
-		e.mu.Unlock()
-		return false, 0, fmt.Errorf("failed to initialize signaling: %w", err)
-	}
-	e.mu.Unlock()
+func (e *defaultEngine) statusPtr() *SessionState {
+	st := e.Status()
+	return &st
+}
 
-	start := time.Now()
-	token, err := signaler.GetOffer(ctx, room, "")
-	latencyMs := time.Since(start).Milliseconds()
+func newEvent(evType string, st *SessionState, msg string) *Event {
+	return &Event{Type: evType, State: *st, Message: msg, Timestamp: time.Now().Unix()}
+}
 
-	if err != nil {
-		return false, latencyMs, err
+func normalizePort(port int) int {
+	if port <= 0 || port > 65535 {
+		return defaultPort
 	}
-	if token == "" {
-		return false, latencyMs, fmt.Errorf("room offer not found")
-	}
+	return port
+}
 
-	return true, latencyMs, nil
+func normalizeRoom(roomCode string, allowAuto bool) (string, error) {
+	if allowAuto && strings.TrimSpace(roomCode) == "" {
+		return signaling.GenerateRandomRoomCode(), nil
+	}
+	return signaling.SanitizeRoomCode(roomCode)
 }

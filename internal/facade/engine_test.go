@@ -11,7 +11,7 @@ import (
 
 func TestEngine_InitialState(t *testing.T) {
 	eng := facade.NewEngine(logger.DefaultLogger)
-	defer eng.Shutdown(false)
+	defer eng.Shutdown()
 
 	st := eng.Status()
 	if st.Mode != "idle" {
@@ -27,7 +27,7 @@ func TestEngine_InitialState(t *testing.T) {
 
 func TestEngine_Subscribe(t *testing.T) {
 	eng := facade.NewEngine(logger.DefaultLogger)
-	defer eng.Shutdown(false)
+	defer eng.Shutdown()
 
 	ch, unsub := eng.Subscribe()
 	defer unsub()
@@ -47,7 +47,7 @@ func TestEngine_Subscribe(t *testing.T) {
 
 func TestEngine_DisconnectIdle(t *testing.T) {
 	eng := facade.NewEngine(logger.DefaultLogger)
-	defer eng.Shutdown(false)
+	defer eng.Shutdown()
 
 	if err := eng.Disconnect(context.Background()); err != nil {
 		t.Fatalf("expected disconnect on idle to succeed, got %v", err)
@@ -61,7 +61,7 @@ func TestEngine_DisconnectIdle(t *testing.T) {
 
 func TestEngine_InvalidJoinRoom(t *testing.T) {
 	eng := facade.NewEngine(logger.DefaultLogger)
-	defer eng.Shutdown(false)
+	defer eng.Shutdown()
 
 	_, err := eng.Join(context.Background(), facade.JoinConfig{
 		LocalPort: 25565,
