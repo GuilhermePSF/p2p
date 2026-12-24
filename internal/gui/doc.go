@@ -1,4 +1,4 @@
-// Package gui provides the native desktop UI for Play2P, built with Fyne
+// Package gui provides the native desktop UI for p2p, built with Fyne
 // (pure Go widgets, no webview/browser engine).
 //
 // It drives the facade.Engine in-process — the same engine the headless CLI

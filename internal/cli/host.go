@@ -44,17 +44,25 @@ func newHostCmd() *cobra.Command {
 				return fmt.Errorf("host failed: %w", err)
 			}
 
-			_ = clipboard.WriteAll(st.Room)
+			clipNote := ""
+			if err := clipboard.WriteAll(st.Room); err != nil {
+				logger.DefaultLogger.Debug("Clipboard copy failed: %v", err)
+			} else {
+				clipNote = "  (copied to clipboard)"
+			}
 
 			fmt.Printf("Tunneling local port %d\n", st.TargetPort)
-			fmt.Printf("  Room Code    : %s  (copied to clipboard)\n", st.Room)
+			fmt.Printf("  Room Code    : %s%s\n", st.Room, clipNote)
 			fmt.Printf("  Join Command : p2p join %s\n", st.Room)
 			fmt.Println()
 
 			// Advisory check if the target service is listening on that port yet
-			testConn, testErr := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", st.TargetPort), 50*time.Millisecond)
+			dialer := &net.Dialer{Timeout: 50 * time.Millisecond}
+			testConn, testErr := dialer.DialContext(ctx, "tcp", fmt.Sprintf("127.0.0.1:%d", st.TargetPort))
 			if testErr == nil {
-				_ = testConn.Close()
+				if cerr := testConn.Close(); cerr != nil {
+					logger.DefaultLogger.Debug("Closing port probe socket: %v", cerr)
+				}
 			} else {
 				fmt.Printf("[notice] Local target port %d has no active listener yet.\n", st.TargetPort)
 				fmt.Printf("         Make sure the service you want to expose is running on port %d.\n\n", st.TargetPort)

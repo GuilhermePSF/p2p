@@ -12,12 +12,12 @@ import (
 // the single source of truth the whole UI renders from, so the GUI can never
 // show stale or conflicting state: there's one process, one subscription.
 // Returns an unsubscribe func and a done channel that closes when the goroutine exits.
-func subscribe(engine facade.Engine, onState func(facade.SessionState)) (func(), <-chan struct{}) {
+func subscribe(engine facade.Engine, onState func(*facade.SessionState)) (unsub func(), done <-chan struct{}) {
 	ch, unsub := engine.Subscribe()
 	stop := make(chan struct{})
-	done := make(chan struct{})
+	doneCh := make(chan struct{})
 	go func() {
-		defer close(done)
+		defer close(doneCh)
 		for {
 			select {
 			case ev, ok := <-ch:
@@ -25,7 +25,7 @@ func subscribe(engine facade.Engine, onState func(facade.SessionState)) (func(),
 					return
 				}
 				st := ev.State
-				fyne.Do(func() { onState(st) })
+				fyne.Do(func() { onState(&st) })
 			case <-stop:
 				return
 			}
@@ -34,5 +34,5 @@ func subscribe(engine facade.Engine, onState func(facade.SessionState)) (func(),
 	return func() {
 		close(stop)
 		unsub()
-	}, done
+	}, doneCh
 }

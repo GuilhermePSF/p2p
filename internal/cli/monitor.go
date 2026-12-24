@@ -8,6 +8,7 @@ import (
 	"syscall"
 
 	"github.com/GuilhermePSF/p2p/internal/facade"
+	"github.com/GuilhermePSF/p2p/internal/logger"
 )
 
 // monitorSession prints live telemetry from the engine's event stream and
@@ -24,7 +25,9 @@ func monitorSession(ctx context.Context, engine facade.Engine) {
 		case <-ctx.Done():
 			return
 		case <-sigCh:
-			_ = engine.Disconnect(context.Background())
+			if err := engine.Disconnect(context.WithoutCancel(ctx)); err != nil {
+				logger.DefaultLogger.Warn("Disconnect error: %v", err)
+			}
 			fmt.Println("\nDisconnected. Session idle.")
 			return
 		case ev, ok := <-eventCh:

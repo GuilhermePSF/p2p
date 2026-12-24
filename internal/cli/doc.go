@@ -1,4 +1,4 @@
-// Package cli provides the headless command-line interface for Play2P.
+// Package cli provides the headless command-line interface for p2p.
 //
 // Built with Cobra, this package provides modular commands:
 //   - host: exposes a local TCP port, auto-generates/copies room codes, and displays live telemetry

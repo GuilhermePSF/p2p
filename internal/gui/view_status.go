@@ -29,7 +29,7 @@ func newStatusView() *statusView {
 	return v
 }
 
-func (v *statusView) update(st facade.SessionState) {
+func (v *statusView) update(st *facade.SessionState) {
 	mode := st.Mode
 	if st.Room != "" {
 		mode = fmt.Sprintf("%s [%s]", st.Mode, st.Room)

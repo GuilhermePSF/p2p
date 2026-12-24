@@ -3,6 +3,8 @@ package gui
 import (
 	"context"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -36,8 +38,11 @@ func newJoinForm(w fyne.Window, engine facade.Engine, winCtx context.Context) fy
 			dialog.ShowError(fmt.Errorf("room code is required"), w)
 			return
 		}
-		port := 8080
-		fmt.Sscanf(portEntry.Text, "%d", &port)
+		port, err := strconv.Atoi(strings.TrimSpace(portEntry.Text))
+		if err != nil || port <= 0 || port > 65535 {
+			dialog.ShowError(fmt.Errorf("invalid port %q: enter a number between 1 and 65535", portEntry.Text), w)
+			return
+		}
 
 		go func() {
 			ctx, cancel := context.WithTimeout(winCtx, 65*time.Second)

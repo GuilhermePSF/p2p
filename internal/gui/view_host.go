@@ -3,6 +3,8 @@ package gui
 import (
 	"context"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
@@ -12,6 +14,7 @@ import (
 	"github.com/atotto/clipboard"
 
 	"github.com/GuilhermePSF/p2p/internal/facade"
+	"github.com/GuilhermePSF/p2p/internal/logger"
 	"github.com/GuilhermePSF/p2p/internal/signaling"
 )
 
@@ -32,8 +35,11 @@ func newHostForm(w fyne.Window, engine facade.Engine, winCtx context.Context) fy
 	)
 
 	startBtn := widget.NewButton("Start Hosting", func() {
-		port := 8080
-		fmt.Sscanf(portEntry.Text, "%d", &port)
+		port, err := strconv.Atoi(strings.TrimSpace(portEntry.Text))
+		if err != nil || port <= 0 || port > 65535 {
+			dialog.ShowError(fmt.Errorf("invalid port %q: enter a number between 1 and 65535", portEntry.Text), w)
+			return
+		}
 		room := roomEntry.Text
 		if room == "" {
 			room = signaling.GenerateRandomRoomCode()
@@ -54,8 +60,13 @@ func newHostForm(w fyne.Window, engine facade.Engine, winCtx context.Context) fy
 					dialog.ShowError(err, w)
 					return
 				}
-				_ = clipboard.WriteAll(st.Room)
-				msg := fmt.Sprintf("Room code: %s (copied to clipboard)\nTunneling port %d. Share the room code with the peer you want to connect.", st.Room, st.TargetPort)
+				clipNote := ""
+				if err := clipboard.WriteAll(st.Room); err != nil {
+					logger.DefaultLogger.Debug("Clipboard copy failed: %v", err)
+				} else {
+					clipNote = " (copied to clipboard)"
+				}
+				msg := fmt.Sprintf("Room code: %s%s\nTunneling port %d. Share the room code with the peer you want to connect.", st.Room, clipNote, st.TargetPort)
 				dialog.ShowInformation("Hosting started", msg, w)
 			})
 		}()

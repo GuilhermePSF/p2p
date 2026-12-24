@@ -11,14 +11,15 @@ import (
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/GuilhermePSF/p2p/internal/facade"
+	"github.com/GuilhermePSF/p2p/internal/logger"
 )
 
-// Run builds and shows the Play2P native window, driving engine in-process.
+// Run builds and shows the p2p native window, driving engine in-process.
 // There is no separate daemon: this window IS the session owner, so its
 // status panel can never disagree with reality.
 func Run(engine facade.Engine) error {
 	a := app.New()
-	w := a.NewWindow("Play2P")
+	w := a.NewWindow("p2p")
 	w.Resize(fyne.NewSize(440, 360))
 
 	// Create a cancellable context for the window; cancel on close.
@@ -49,11 +50,13 @@ func Run(engine facade.Engine) error {
 			defer disconnectWg.Done()
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			_ = engine.Disconnect(ctx)
+			if err := engine.Disconnect(ctx); err != nil {
+				logger.DefaultLogger.Warn("Disconnect error: %v", err)
+			}
 		}()
 	})
 
-	unsub, done := subscribe(engine, func(st facade.SessionState) {
+	unsub, done := subscribe(engine, func(st *facade.SessionState) {
 		status.update(st)
 		if st.Mode == "idle" {
 			showChooser()
@@ -73,7 +76,9 @@ func Run(engine facade.Engine) error {
 		case <-time.After(1 * time.Second):
 		}
 		disconnectWg.Wait()
-		_ = engine.Shutdown(false)
+		if err := engine.Shutdown(); err != nil {
+			logger.DefaultLogger.Debug("Shutdown error: %v", err)
+		}
 	})
 
 	w.ShowAndRun()
