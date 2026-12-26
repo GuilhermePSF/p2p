@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/GuilhermePSF/p2p/internal/logger"
+	"github.com/GuilhermePSF/p2p/internal/protocol"
 	"github.com/gorilla/websocket"
 )
 
@@ -28,6 +29,8 @@ var DefaultWssEndpoints = []string{
 const (
 	maxWssTokenAge = 2 * time.Minute
 	wssSinceParam  = "2m"
+	// Brief window after the first replayed offer so we pick the newest timestamp after a quick restart.
+	wssOfferCollectWindow = 250 * time.Millisecond
 )
 
 // WssRendezvous exchanges encrypted, timestamped signaling envelopes over HTTPS/WSS (port 443).
@@ -68,7 +71,7 @@ func deriveTopic(roomCode, roleName string) string {
 func (w *WssRendezvous) name() string { return "WSS" }
 
 func (w *WssRendezvous) publish(ctx context.Context, r role, room, password, token string, _ []string) error {
-	clean := strings.ToUpper(strings.TrimSpace(room))
+	clean := roleKey(strings.ToUpper(strings.TrimSpace(room)), r)
 	topic := deriveTopic(clean, r.name)
 	initial, err := SealWssEnvelope(clean, password, token, time.Now())
 	if err != nil {
@@ -121,7 +124,7 @@ func (w *WssRendezvous) publishOfferLoop(ctx context.Context, topic, clean, pass
 }
 
 func (w *WssRendezvous) await(ctx context.Context, r role, room, password string, _ []string) (string, error) {
-	clean := strings.ToUpper(strings.TrimSpace(room))
+	clean := roleKey(strings.ToUpper(strings.TrimSpace(room)), r)
 	topic := deriveTopic(clean, r.name)
 	w.log.Info("WSS: Waiting for %s on HTTPS/WSS mesh (Topic: %s)...", r.name, topic)
 	return w.subscribe(ctx, clean, password, topic, r.prefix)
@@ -175,22 +178,47 @@ type ntfyEvent struct {
 }
 
 func (w *WssRendezvous) subscribe(ctx context.Context, room, password, topic, expectedPrefix string) (string, error) {
-	resultChan := make(chan string, 1)
+	collectOffers := expectedPrefix == protocol.OfferPrefix
 	subCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	emit := func(candidate string) bool {
-		token, err := OpenWssEnvelope(room, password, candidate, expectedPrefix, maxWssTokenAge, time.Now())
+	type candidate struct {
+		token string
+		ts    int64
+	}
+	var (
+		mu      sync.Mutex
+		best    candidate
+		hasBest bool
+	)
+	firstCh := make(chan struct{}, 1)
+	resultCh := make(chan string, 1)
+
+	emit := func(raw string) bool {
+		token, ts, err := OpenWssEnvelopeWithTime(room, password, raw, expectedPrefix, maxWssTokenAge, time.Now())
 		if err != nil {
 			w.log.Debug("WSS: Ignored message on %s: %v", topic, err)
 			return false
 		}
+		if !collectOffers {
+			select {
+			case resultCh <- token:
+				cancel()
+			default:
+			}
+			return true
+		}
+		mu.Lock()
+		if !hasBest || ts >= best.ts {
+			best = candidate{token: token, ts: ts}
+			hasBest = true
+		}
+		mu.Unlock()
 		select {
-		case resultChan <- token:
-			cancel()
+		case firstCh <- struct{}{}:
 		default:
 		}
-		return true
+		return false // keep scanning briefly so newer replayed offers win
 	}
 
 	var wg sync.WaitGroup
@@ -218,8 +246,27 @@ func (w *WssRendezvous) subscribe(ctx context.Context, room, password, topic, ex
 		w.pollHTTP(subCtx, topic, emit)
 	}()
 
+	if !collectOffers {
+		select {
+		case res := <-resultCh:
+			return res, nil
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+
 	select {
-	case res := <-resultChan:
+	case <-firstCh:
+		t := time.NewTimer(wssOfferCollectWindow)
+		defer t.Stop()
+		select {
+		case <-t.C:
+		case <-ctx.Done():
+		}
+		cancel()
+		mu.Lock()
+		res := best.token
+		mu.Unlock()
 		return res, nil
 	case <-ctx.Done():
 		return "", ctx.Err()

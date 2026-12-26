@@ -156,8 +156,15 @@ func discoverBroadcastIPs() []net.IP {
 
 func (lr *LanRendezvous) name() string { return "LAN" }
 
+func (lr *LanRendezvous) clearOffer(room string) {
+	lr.mu.Lock()
+	delete(lr.offers, room)
+	lr.mu.Unlock()
+}
+
 func (lr *LanRendezvous) publish(ctx context.Context, r role, room, password, token string, peerIPs []string) error {
-	payload, err := SealToken(room, password, token, time.Now())
+	sealRoom := roleKey(room, r)
+	payload, err := SealToken(sealRoom, password, token, time.Now())
 	if err != nil {
 		return err
 	}
@@ -175,7 +182,7 @@ func (lr *LanRendezvous) publish(ctx context.Context, r role, room, password, to
 	lr.sendPacket(packet, peerIPs)
 
 	go runBackoff(ctx, []time.Duration{1 * time.Second, 2 * time.Second, 4 * time.Second, 7 * time.Second, 10 * time.Second}, func() {
-		if fresh, err := SealToken(room, password, token, time.Now()); err == nil {
+		if fresh, err := SealToken(sealRoom, password, token, time.Now()); err == nil {
 			if r.name == roleOffer.name {
 				lr.mu.Lock()
 				lr.offers[room] = fresh
@@ -283,7 +290,7 @@ func (lr *LanRendezvous) handlePayload(r role, rest string) {
 	if !ok {
 		return
 	}
-	token, err := OpenToken(room, w.password, payload, r.prefix, maxLanTokenAge, time.Now())
+	token, err := OpenToken(roleKey(room, w.role), w.password, payload, r.prefix, maxLanTokenAge, time.Now())
 	if err != nil {
 		return
 	}

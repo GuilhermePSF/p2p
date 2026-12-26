@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +24,12 @@ const (
 	maxClockSkew      = 1 * time.Minute
 	wssEnvelopePrefix = "P2P-WSS-1:"
 )
+
+// OfferTag returns a short deterministic tag binding answers to a specific offer token.
+func OfferTag(offerToken string) string {
+	sum := sha256.Sum256([]byte(offerToken))
+	return hex.EncodeToString(sum[:4])
+}
 
 // DeriveRoomKeys returns a deterministic Ed25519 keypair and public key bytes from a room code.
 func DeriveRoomKeys(roomCode string) (privKey ed25519.PrivateKey, pub32 [32]byte) {
@@ -81,60 +88,66 @@ func SealToken(roomCode, password, token string, now time.Time) ([]byte, error) 
 // OpenToken authenticates, decrypts, and validates freshness and prefix of a sealed token.
 // When maxAge > 0, expired timestamps or far-future timestamps (> maxClockSkew) are rejected.
 func OpenToken(roomCode, password string, data []byte, expectedPrefix string, maxAge time.Duration, now time.Time) (string, error) {
+	token, _, err := OpenTokenWithTime(roomCode, password, data, expectedPrefix, maxAge, now)
+	return token, err
+}
+
+// OpenTokenWithTime behaves like OpenToken and also returns the embedded Unix timestamp.
+func OpenTokenWithTime(roomCode, password string, data []byte, expectedPrefix string, maxAge time.Duration, now time.Time) (token string, ts int64, err error) {
 	if len(data) < 1 {
-		return "", errors.New("payload empty")
+		return "", 0, errors.New("payload empty")
 	}
 	typeByte := data[0]
 
 	key := sessionKey(roomCode, password)
 	block, err := aes.NewCipher(key[:])
 	if err != nil {
-		return "", fmt.Errorf("cipher init: %w", err)
+		return "", 0, fmt.Errorf("cipher init: %w", err)
 	}
 	gcm, err := cipher.NewGCM(block)
 	if err != nil {
-		return "", fmt.Errorf("gcm init: %w", err)
+		return "", 0, fmt.Errorf("gcm init: %w", err)
 	}
 
 	nonceSize := gcm.NonceSize()
 	if len(data) < 1+nonceSize {
-		return "", errors.New("payload too short for nonce")
+		return "", 0, errors.New("payload too short for nonce")
 	}
 
 	plaintext, err := gcm.Open(nil, data[1:1+nonceSize], data[1+nonceSize:], []byte{typeByte})
 	if err != nil {
-		return "", fmt.Errorf("decrypt payload: %w", err)
+		return "", 0, fmt.Errorf("decrypt payload: %w", err)
 	}
 	if len(plaintext) < timestampBytes {
-		return "", errors.New("payload missing timestamp")
+		return "", 0, errors.New("payload missing timestamp")
 	}
 
+	rawTS := binary.BigEndian.Uint64(plaintext[:timestampBytes])
+	if rawTS > math.MaxInt64 {
+		return "", 0, errors.New("token timestamp out of range")
+	}
+	ts = int64(rawTS)
+
 	if maxAge > 0 {
-		rawTS := binary.BigEndian.Uint64(plaintext[:timestampBytes])
-		if rawTS > math.MaxInt64 {
-			return "", errors.New("token timestamp out of range")
-		}
-		ts := int64(rawTS)
 		age := now.Sub(time.Unix(ts, 0))
 		if age > maxAge {
-			return "", errors.New("token expired")
+			return "", 0, errors.New("token expired")
 		}
 		if age < -maxClockSkew {
-			return "", errors.New("token timestamp too far in future")
+			return "", 0, errors.New("token timestamp too far in future")
 		}
 	}
 
 	body := plaintext[timestampBytes:]
-	var token string
 	if typeByte == 0x00 {
 		token = string(body)
 	} else {
 		token = protocol.CompressedBytesToToken(typeByte, body)
 	}
 	if expectedPrefix != "" && !strings.HasPrefix(token, expectedPrefix) {
-		return "", errors.New("token prefix mismatch")
+		return "", 0, errors.New("token prefix mismatch")
 	}
-	return token, nil
+	return token, ts, nil
 }
 
 // SealWssEnvelope encodes a sealed token as a prefixed URL-safe ASCII string for ntfy.
@@ -148,12 +161,18 @@ func SealWssEnvelope(roomCode, password, token string, now time.Time) (string, e
 
 // OpenWssEnvelope decodes and validates a prefixed WSS envelope.
 func OpenWssEnvelope(roomCode, password, envelope, expectedPrefix string, maxAge time.Duration, now time.Time) (string, error) {
+	token, _, err := OpenWssEnvelopeWithTime(roomCode, password, envelope, expectedPrefix, maxAge, now)
+	return token, err
+}
+
+// OpenWssEnvelopeWithTime behaves like OpenWssEnvelope and also returns the embedded Unix timestamp.
+func OpenWssEnvelopeWithTime(roomCode, password, envelope, expectedPrefix string, maxAge time.Duration, now time.Time) (token string, ts int64, err error) {
 	if !strings.HasPrefix(envelope, wssEnvelopePrefix) {
-		return "", errors.New("invalid wss envelope prefix")
+		return "", 0, errors.New("invalid wss envelope prefix")
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(envelope, wssEnvelopePrefix))
 	if err != nil {
-		return "", fmt.Errorf("decode wss envelope: %w", err)
+		return "", 0, fmt.Errorf("decode wss envelope: %w", err)
 	}
-	return OpenToken(roomCode, password, raw, expectedPrefix, maxAge, now)
+	return OpenTokenWithTime(roomCode, password, raw, expectedPrefix, maxAge, now)
 }

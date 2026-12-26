@@ -307,3 +307,79 @@ func TestDHT_LANDiscovery(t *testing.T) {
 		t.Fatalf("expected answer %q, got %q", answerToken, retrievedAnswer)
 	}
 }
+
+func TestAnswerBoundToOfferTag(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	log := logger.DefaultLogger
+	c1, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen c1: %v", err)
+	}
+	c2, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen c2: %v", err)
+	}
+
+	host, err := signaling.NewCustomSignaler(signaling.Config{Conn: c1, Logger: log})
+	if err != nil {
+		t.Fatalf("host: %v", err)
+	}
+	defer host.Close()
+	client, err := signaling.NewCustomSignaler(signaling.Config{Conn: c2, Logger: log})
+	if err != nil {
+		t.Fatalf("client: %v", err)
+	}
+	defer client.Close()
+
+	room := "RECONN-1"
+	offer1 := "P2P-OFFER-FIRST-SESSION"
+	offer2 := "P2P-OFFER-SECOND-SESSION"
+	ans1 := "P2P-ANSWER-OLD-SESSION"
+	ans2 := "P2P-ANSWER-NEW-SESSION"
+
+	if err := host.PublishOffer(ctx, room, "", offer1); err != nil {
+		t.Fatalf("PublishOffer failed: %v", err)
+	}
+	waitCtx, waitCancel := context.WithTimeout(ctx, 250*time.Millisecond)
+	defer waitCancel()
+	ansCh := make(chan string, 1)
+	go func() {
+		if got, err := host.WaitForAnswerForOffer(waitCtx, room, "", offer2); err == nil {
+			ansCh <- got
+		}
+	}()
+	time.Sleep(40 * time.Millisecond)
+	if err := client.PublishAnswerForOffer(ctx, room, "", offer1, ans1); err != nil {
+		t.Fatalf("PublishAnswerForOffer(offer1) failed: %v", err)
+	}
+	select {
+	case got := <-ansCh:
+		t.Fatalf("WaitForAnswerForOffer(offer2) accepted stale answer %q from offer1", got)
+	case <-time.After(120 * time.Millisecond):
+	}
+
+	freshCtx, freshCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer freshCancel()
+	gotCh := make(chan string, 1)
+	go func() {
+		if got, err := host.WaitForAnswerForOffer(freshCtx, room, "", offer2); err == nil {
+			gotCh <- got
+		}
+	}()
+	time.Sleep(40 * time.Millisecond)
+	if err := client.PublishAnswerForOffer(ctx, room, "", offer2, ans2); err != nil {
+		t.Fatalf("PublishAnswerForOffer(offer2) failed: %v", err)
+	}
+	select {
+	case got := <-gotCh:
+		if got != ans2 {
+			t.Fatalf("expected %q, got %q", ans2, got)
+		}
+	case <-time.After(1500 * time.Millisecond):
+		t.Fatalf("timed out waiting for fresh answer tied to offer2")
+	}
+
+	host.CancelOffer(room)
+}

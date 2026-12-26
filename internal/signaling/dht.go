@@ -17,9 +17,16 @@ import (
 
 const maxDHTTokenAge = 5 * time.Minute
 
+var silentDHTLog = func() analog.Logger {
+	l := analog.NewLogger("dht")
+	l.Handlers = []analog.Handler{analog.DiscardHandler}
+	return l
+}()
+
 func init() {
-	// Silence raw DHT library stderr output so it does not corrupt the terminal UI.
+	// Silence raw DHT/getput stderr output so it does not corrupt the terminal UI.
 	analog.DefaultHandler = analog.DiscardHandler
+	analog.Default = silentDHTLog
 }
 
 // DHTNode wraps the BitTorrent Mainline Kademlia DHT for BEP 44 mutable items.
@@ -42,6 +49,7 @@ func NewDHTNode(l *logger.Logger) (*DHTNode, error) {
 
 	cfg := dht.NewDefaultServerConfig()
 	cfg.Conn = conn
+	cfg.Logger = silentDHTLog
 	cfg.StartingNodes = func() ([]dht.Addr, error) {
 		return dht.GlobalBootstrapAddrs("udp4")
 	}
@@ -71,21 +79,22 @@ func (n *DHTNode) name() string { return "DHT" }
 
 func (n *DHTNode) publish(ctx context.Context, r role, room, password, token string, _ []string) error {
 	privKey, pub32 := DeriveRoomKeys(room)
-	salt := []byte(r.name)
+	salt := roleSalt(r)
+	sealRoom := roleKey(room, r)
 	target := bep44.MakeMutableTarget(pub32, salt)
 
 	n.log.Info("DHT: Announcing %s for room [%s]...", r.name, room)
 
 	putOnce := func(timeout time.Duration) {
-		payload, err := SealToken(room, password, token, time.Now())
+		payload, err := SealToken(sealRoom, password, token, time.Now())
 		if err != nil {
 			n.log.Debug("DHT: Failed to seal %s: %v", r.name, err)
 			return
 		}
-		pCtx, cancel := context.WithTimeout(ctx, timeout)
+		pCtx, cancel := context.WithTimeout(analog.ContextWithLogger(ctx, silentDHTLog), timeout)
 		defer cancel()
 		if err := n.Put(pCtx, target, salt, payload, privKey); err != nil {
-			n.log.Warn("DHT put %s notice: %v", r.name, err)
+			n.log.Debug("DHT put %s notice: %v", r.name, err)
 		}
 	}
 
@@ -100,7 +109,8 @@ func (n *DHTNode) publish(ctx context.Context, r role, room, password, token str
 
 func (n *DHTNode) await(ctx context.Context, r role, room, password string, _ []string) (string, error) {
 	_, pub32 := DeriveRoomKeys(room)
-	salt := []byte(r.name)
+	salt := roleSalt(r)
+	sealRoom := roleKey(room, r)
 	target := bep44.MakeMutableTarget(pub32, salt)
 
 	for i := 0; ; i++ {
@@ -111,8 +121,8 @@ func (n *DHTNode) await(ctx context.Context, r role, room, password string, _ []
 		if i > 1 {
 			timeout = 15 * time.Second
 		}
-		qCtx, cancel := context.WithTimeout(ctx, timeout)
-		token, err := n.Get(qCtx, target, salt, room, password, r.prefix)
+		qCtx, cancel := context.WithTimeout(analog.ContextWithLogger(ctx, silentDHTLog), timeout)
+		token, err := n.Get(qCtx, target, salt, sealRoom, password, r.prefix)
 		cancel()
 		if err == nil && token != "" {
 			return token, nil

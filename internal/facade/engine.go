@@ -64,14 +64,16 @@ type Engine interface {
 }
 
 type defaultEngine struct {
-	mu       sync.RWMutex
-	log      *logger.Logger
-	signaler *signaling.RoomSignaler
-	peer     tunnel.TunnelPeer
-	cancel   context.CancelFunc
-	gen      uint64
-	password string
-	state    SessionState
+	mu         sync.RWMutex
+	log        *logger.Logger
+	signaler   *signaling.RoomSignaler
+	peer       tunnel.TunnelPeer
+	cancel     context.CancelFunc
+	waitCancel context.CancelFunc
+	offerToken string
+	gen        uint64
+	password   string
+	state      SessionState
 
 	events       *broadcaster
 	statsStop    chan struct{}
@@ -158,6 +160,11 @@ func (e *defaultEngine) Host(ctx context.Context, cfg HostConfig) (*SessionState
 		e.failSetup(ctx, "init host peer", err)
 		return nil, fmt.Errorf("init host peer: %w", err)
 	}
+	e.mu.Lock()
+	if e.gen == gen {
+		e.offerToken = token
+	}
+	e.mu.Unlock()
 	if err := signaler.PublishOffer(ctx, room, cfg.Password, token); err != nil {
 		e.failSetup(ctx, "publish offer", err)
 		return nil, fmt.Errorf("publish offer: %w", err)
@@ -247,7 +254,7 @@ func (e *defaultEngine) Join(ctx context.Context, cfg JoinConfig) (*SessionState
 	}
 	e.mu.Unlock()
 
-	if err := signaler.PublishAnswer(ctx, room, cfg.Password, ansToken, peerIPs...); err != nil {
+	if err := signaler.PublishAnswerForOffer(ctx, room, cfg.Password, offerToken, ansToken, peerIPs...); err != nil {
 		e.log.Warn("Failed to publish answer: %v", err)
 	}
 
@@ -386,9 +393,16 @@ func (e *defaultEngine) rearmHost(parentCtx context.Context, gen uint64, room, p
 	}
 
 	// Re-check generation before publishing so a concurrent Disconnect never leaves a zombie offer.
-	e.mu.RLock()
+	e.mu.Lock()
 	stillActive = e.gen == gen && e.peer == hp
-	e.mu.RUnlock()
+	if stillActive {
+		e.offerToken = newToken
+		if e.waitCancel != nil {
+			e.waitCancel()
+			e.waitCancel = nil
+		}
+	}
+	e.mu.Unlock()
 	if !stillActive {
 		return
 	}
@@ -404,21 +418,32 @@ func (e *defaultEngine) runAnswerLoop(ctx context.Context, gen uint64, room, pas
 	var lastAnswer string
 	for ctx.Err() == nil {
 		waitCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
-		ans, err := sig.WaitForAnswer(waitCtx, room, password)
+		e.mu.Lock()
+		if e.gen != gen || e.peer != hp {
+			e.mu.Unlock()
+			cancel()
+			return
+		}
+		offerToken := e.offerToken
+		e.waitCancel = cancel
+		e.mu.Unlock()
+
+		ans, err := sig.WaitForAnswerForOffer(waitCtx, room, password, offerToken)
 		cancel()
 
 		if err != nil {
 			if ctx.Err() != nil {
 				return
 			}
+			// Re-loop promptly when rearmHost rotates offerToken.
 			continue
 		}
 		if ans != lastAnswer {
 			e.mu.RLock()
-			stillActive := e.gen == gen && e.peer == hp
+			stillActive := e.gen == gen && e.peer == hp && e.offerToken == offerToken
 			e.mu.RUnlock()
 			if !stillActive {
-				return
+				continue
 			}
 			if err := hp.ConnectRemoteAnswer(ans); err != nil {
 				e.log.Warn("Applying answer notice: %v", err)
@@ -482,9 +507,16 @@ func (e *defaultEngine) getSignalerLocked() (*signaling.RoomSignaler, error) {
 
 func (e *defaultEngine) teardownLocked() {
 	e.gen++
+	if e.waitCancel != nil {
+		e.waitCancel()
+		e.waitCancel = nil
+	}
 	if e.cancel != nil {
 		e.cancel()
 		e.cancel = nil
+	}
+	if e.signaler != nil && e.state.Mode == "hosting" && e.state.Room != "" {
+		e.signaler.CancelOffer(e.state.Room)
 	}
 	if e.peer != nil {
 		if err := e.peer.Close(); err != nil {
@@ -492,6 +524,7 @@ func (e *defaultEngine) teardownLocked() {
 		}
 		e.peer = nil
 	}
+	e.offerToken = ""
 	e.password = ""
 }
 

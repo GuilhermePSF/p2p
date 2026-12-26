@@ -24,7 +24,30 @@ var (
 type role struct {
 	name        string
 	prefix      string
+	tag         string        // optional per-offer tag so stale answers never match a new session
 	maxLifetime time.Duration // 0 means until replaced or Close()
+}
+
+func answerRoleForOffer(offerToken string) role {
+	r := roleAnswer
+	if offerToken != "" {
+		r.tag = OfferTag(offerToken)
+	}
+	return r
+}
+
+func roleKey(room string, r role) string {
+	if r.tag == "" {
+		return room
+	}
+	return room + ":" + r.tag
+}
+
+func roleSalt(r role) []byte {
+	if r.tag == "" {
+		return []byte(r.name)
+	}
+	return []byte(r.name + ":" + r.tag)
 }
 
 var (
@@ -82,14 +105,44 @@ func (s *RoomSignaler) PublishAnswer(ctx context.Context, roomCode, password, an
 	return s.publish(ctx, roleAnswer, roomCode, password, answerToken, peerIP)
 }
 
+// WaitForAnswer races all transports for the client's answer token.
+func (s *RoomSignaler) WaitForAnswer(ctx context.Context, roomCode, password string, peerIP ...string) (string, error) {
+	return s.await(ctx, roleAnswer, roomCode, password, peerIP)
+}
+
 // GetOffer races all transports for the host's offer token.
 func (s *RoomSignaler) GetOffer(ctx context.Context, roomCode, password string, peerIP ...string) (string, error) {
 	return s.await(ctx, roleOffer, roomCode, password, peerIP)
 }
 
-// WaitForAnswer races all transports for the client's answer token.
-func (s *RoomSignaler) WaitForAnswer(ctx context.Context, roomCode, password string, peerIP ...string) (string, error) {
-	return s.await(ctx, roleAnswer, roomCode, password, peerIP)
+// PublishAnswerForOffer announces an answer bound to a specific offer token.
+func (s *RoomSignaler) PublishAnswerForOffer(ctx context.Context, roomCode, password, offerToken, answerToken string, peerIP ...string) error {
+	return s.publish(ctx, answerRoleForOffer(offerToken), roomCode, password, answerToken, peerIP)
+}
+
+// WaitForAnswerForOffer races all transports for an answer bound to a specific offer token.
+func (s *RoomSignaler) WaitForAnswerForOffer(ctx context.Context, roomCode, password, offerToken string, peerIP ...string) (string, error) {
+	return s.await(ctx, answerRoleForOffer(offerToken), roomCode, password, peerIP)
+}
+
+// CancelOffer stops re-broadcasting an offer and clears cached LAN replies for the room.
+func (s *RoomSignaler) CancelOffer(roomCode string) {
+	clean, err := SanitizeRoomCode(roomCode)
+	if err != nil {
+		return
+	}
+	key := roleOffer.name + ":" + clean
+	s.mu.Lock()
+	if cancel, ok := s.cancels[key]; ok {
+		cancel()
+		delete(s.cancels, key)
+	}
+	s.mu.Unlock()
+	for _, t := range s.transports {
+		if lr, ok := t.(*LanRendezvous); ok {
+			lr.clearOffer(clean)
+		}
+	}
 }
 
 func (s *RoomSignaler) publish(ctx context.Context, r role, roomCode, password, token string, peerIPs []string) error {
