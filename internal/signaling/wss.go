@@ -274,6 +274,7 @@ func (w *WssRendezvous) subscribe(ctx context.Context, room, password, topic, ex
 }
 
 func (w *WssRendezvous) listenWS(ctx context.Context, wsURL string, emit func(string) bool) {
+	backoff := 500 * time.Millisecond
 	for ctx.Err() == nil {
 		conn, resp, err := w.dialer.DialContext(ctx, wsURL, nil)
 		if resp != nil && resp.Body != nil {
@@ -283,11 +284,13 @@ func (w *WssRendezvous) listenWS(ctx context.Context, wsURL string, emit func(st
 		}
 		if err != nil {
 			w.log.Debug("WSS: Dial %s failed: %v", wsURL, err)
-			if !sleepCtx(ctx, 500*time.Millisecond) {
+			if !sleepCtx(ctx, backoff) {
 				return
 			}
+			backoff = min(backoff*2, 8*time.Second)
 			continue
 		}
+		backoff = 500 * time.Millisecond
 
 		matched := w.readWSLoop(ctx, wsURL, conn, emit)
 		if cerr := conn.Close(); cerr != nil {

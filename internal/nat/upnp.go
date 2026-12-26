@@ -56,7 +56,7 @@ func (m *PortMapper) ForwardPort(parentCtx context.Context, port int) error {
 	}
 	m.mu.Unlock()
 
-	ctx, cancel := context.WithTimeout(parentCtx, 2500*time.Millisecond)
+	ctx, cancel := context.WithTimeout(parentCtx, 3*time.Second)
 	defer cancel()
 
 	m.mu.Lock()
@@ -83,11 +83,30 @@ func (m *PortMapper) ForwardPort(parentCtx context.Context, port int) error {
 }
 
 func (m *PortMapper) discoverClients(ctx context.Context) []upnpClient {
-	ipClients, ipErrs, err := internetgateway1.NewWANIPConnection1ClientsCtx(ctx)
-	m.logDiscoveryErrors("WANIPConnection1", ipErrs, err)
+	var (
+		wg         sync.WaitGroup
+		ipClients  []*internetgateway1.WANIPConnection1
+		ipErrs     []error
+		ipErr      error
+		pppClients []*internetgateway1.WANPPPConnection1
+		pppErrs    []error
+		pppErr     error
+	)
 
-	pppClients, pppErrs, err := internetgateway1.NewWANPPPConnection1ClientsCtx(ctx)
-	m.logDiscoveryErrors("WANPPPConnection1", pppErrs, err)
+	// Query both UPnP services in parallel so neither starves the other's >=1s SSDP timeout.
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		ipClients, ipErrs, ipErr = internetgateway1.NewWANIPConnection1ClientsCtx(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		pppClients, pppErrs, pppErr = internetgateway1.NewWANPPPConnection1ClientsCtx(ctx)
+	}()
+	wg.Wait()
+
+	m.logDiscoveryErrors("WANIPConnection1", ipErrs, ipErr)
+	m.logDiscoveryErrors("WANPPPConnection1", pppErrs, pppErr)
 
 	all := make([]upnpClient, 0, len(ipClients)+len(pppClients))
 	for _, c := range ipClients {

@@ -148,7 +148,38 @@ func (s *Session) setLocalAndGather(desc webrtc.SessionDescription, label string
 		s.log.Warn("ICE gathering timed out, proceeding with collected candidates.")
 	}
 
-	return s.pc.LocalDescription(), nil
+	local := s.pc.LocalDescription()
+	if local != nil {
+		s.log.Debug("Local ICE candidates: %s", summarizeCandidates(local.SDP))
+	}
+	return local, nil
+}
+
+func summarizeCandidates(sdp string) string {
+	var host, srflx, relay, v4, v6 int
+	for _, line := range strings.Split(sdp, "\n") {
+		if !strings.HasPrefix(line, "a=candidate:") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 8 {
+			continue
+		}
+		switch fields[7] {
+		case "host":
+			host++
+		case "srflx":
+			srflx++
+		case "relay":
+			relay++
+		}
+		if strings.Contains(fields[4], ":") {
+			v6++
+		} else {
+			v4++
+		}
+	}
+	return fmt.Sprintf("host=%d srflx=%d relay=%d (ipv4=%d ipv6=%d)", host, srflx, relay, v4, v6)
 }
 
 // CreateOffer creates an SDP offer, sets it as local description, and gathers all ICE candidates.
@@ -180,6 +211,7 @@ func (s *Session) ApplyRemoteOffer(offer webrtc.SessionDescription) (*webrtc.Ses
 	if err := s.pc.SetRemoteDescription(offer); err != nil {
 		return nil, fmt.Errorf("set remote description: %w", err)
 	}
+	s.log.Debug("Remote offer ICE candidates: %s", summarizeCandidates(offer.SDP))
 
 	answer, err := s.pc.CreateAnswer(nil)
 	if err != nil {
@@ -214,6 +246,7 @@ func (s *Session) ApplyRemoteAnswer(answer webrtc.SessionDescription) error {
 	if err := s.pc.SetRemoteDescription(answer); err != nil {
 		return fmt.Errorf("set remote answer: %w", err)
 	}
+	s.log.Debug("Remote answer ICE candidates: %s", summarizeCandidates(answer.SDP))
 
 	s.log.Info("Remote answer applied. Hole punching P2P connection...")
 	return nil

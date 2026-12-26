@@ -63,10 +63,8 @@ func newJoinCmd() *cobra.Command {
 				return fmt.Errorf("join failed: %w", err)
 			}
 
-			fmt.Printf("Connected to room [%s]\n", st.Room)
-			fmt.Printf("  Local port : 127.0.0.1:%d\n\n", st.TargetPort)
-
-			fmt.Printf("Tunnel active on port %d. (Ctrl+C to disconnect)\n", st.TargetPort)
+			fmt.Printf("Joined room [%s] — waiting for direct P2P handshake...\n", st.Room)
+			fmt.Printf("  Local port : 127.0.0.1:%d (Ctrl+C to disconnect)\n", st.TargetPort)
 			monitorSession(ctx, engine)
 			return nil
 		},

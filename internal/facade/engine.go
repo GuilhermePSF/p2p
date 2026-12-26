@@ -64,10 +64,12 @@ type Engine interface {
 }
 
 type defaultEngine struct {
-	mu         sync.RWMutex
-	log        *logger.Logger
-	signaler   *signaling.RoomSignaler
-	peer       tunnel.TunnelPeer
+	mu       sync.RWMutex
+	log      *logger.Logger
+	signaler *signaling.RoomSignaler
+	peer     tunnel.TunnelPeer
+	// Wait until rearmHost rotates to a new offer or session ends.
+	rearmCh    chan struct{}
 	cancel     context.CancelFunc
 	waitCancel context.CancelFunc
 	offerToken string
@@ -101,6 +103,7 @@ func NewEngine(l *logger.Logger) Engine {
 			Hostname:   hostname,
 			TargetPort: defaultPort,
 		},
+		rearmCh:   make(chan struct{}, 1),
 		statsStop: make(chan struct{}),
 	}
 	go e.runStatsLoop()
@@ -401,6 +404,10 @@ func (e *defaultEngine) rearmHost(parentCtx context.Context, gen uint64, room, p
 			e.waitCancel()
 			e.waitCancel = nil
 		}
+		select {
+		case e.rearmCh <- struct{}{}:
+		default:
+		}
 	}
 	e.mu.Unlock()
 	if !stillActive {
@@ -415,7 +422,6 @@ func (e *defaultEngine) rearmHost(parentCtx context.Context, gen uint64, room, p
 }
 
 func (e *defaultEngine) runAnswerLoop(ctx context.Context, gen uint64, room, password string, hp *tunnel.HostPeer, sig *signaling.RoomSignaler) {
-	var lastAnswer string
 	for ctx.Err() == nil {
 		waitCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		e.mu.Lock()
@@ -430,36 +436,47 @@ func (e *defaultEngine) runAnswerLoop(ctx context.Context, gen uint64, room, pas
 
 		ans, err := sig.WaitForAnswerForOffer(waitCtx, room, password, offerToken)
 		cancel()
-
 		if err != nil {
 			if ctx.Err() != nil {
 				return
 			}
-			// Re-loop promptly when rearmHost rotates offerToken.
 			continue
 		}
-		if ans != lastAnswer {
-			e.mu.RLock()
-			stillActive := e.gen == gen && e.peer == hp && e.offerToken == offerToken
-			e.mu.RUnlock()
-			if !stillActive {
-				continue
-			}
-			if err := hp.ConnectRemoteAnswer(ans); err != nil {
-				e.log.Warn("Applying answer notice: %v", err)
-			} else {
-				lastAnswer = ans
-				e.log.Info("Peer answer applied! Direct WebRTC handshake active.")
-			}
-		}
 
-		t := time.NewTimer(2 * time.Second)
+		e.mu.RLock()
+		stillActive := e.gen == gen && e.peer == hp && e.offerToken == offerToken
+		e.mu.RUnlock()
+		if !stillActive {
+			continue
+		}
+		if err := hp.ConnectRemoteAnswer(ans); err != nil {
+			e.log.Warn("Applying answer notice: %v", err)
+			if !sleepOrRearm(ctx, e.rearmCh, 2*time.Second) {
+				return
+			}
+			continue
+		}
+		e.log.Info("Peer answer applied! Direct WebRTC handshake active.")
+
+		// Stop polling WSS/DHT until rearmHost rotates to a fresh offer.
 		select {
 		case <-ctx.Done():
-			t.Stop()
 			return
-		case <-t.C:
+		case <-e.rearmCh:
 		}
+	}
+}
+
+func sleepOrRearm(ctx context.Context, rearmCh <-chan struct{}, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-rearmCh:
+		return true
+	case <-t.C:
+		return true
 	}
 }
 
