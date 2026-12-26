@@ -30,15 +30,16 @@ var DefaultSTUNServers = []webrtc.ICEServer{
 
 // Session wraps a Pion WebRTC PeerConnection with a unified ICE UDP mux and UPnP port mapping.
 type Session struct {
-	pc       *webrtc.PeerConnection
-	udpMux   ice.UDPMux
-	mapper   *nat.PortMapper
-	upnpDone chan struct{}
-	log      *logger.Logger
-	ctx      context.Context
-	cancel   context.CancelFunc
-	mu       sync.RWMutex
-	closed   bool
+	pc        *webrtc.PeerConnection
+	udpMux    ice.UDPMux
+	mapper    *nat.PortMapper
+	upnpDone  chan struct{}
+	boundPort int
+	log       *logger.Logger
+	ctx       context.Context
+	cancel    context.CancelFunc
+	mu        sync.RWMutex
+	closed    bool
 }
 
 // NewSession initializes a WebRTC session configured with STUN servers, a single bound
@@ -121,13 +122,14 @@ func NewSession(ctx context.Context, log *logger.Logger) (*Session, error) {
 	}()
 
 	return &Session{
-		pc:       pc,
-		udpMux:   udpMux,
-		mapper:   mapper,
-		upnpDone: upnpDone,
-		log:      log,
-		ctx:      subCtx,
-		cancel:   cancel,
+		pc:        pc,
+		udpMux:    udpMux,
+		mapper:    mapper,
+		upnpDone:  upnpDone,
+		boundPort: boundPort,
+		log:       log,
+		ctx:       subCtx,
+		cancel:    cancel,
 	}, nil
 }
 
@@ -148,16 +150,59 @@ func (s *Session) setLocalAndGather(desc webrtc.SessionDescription, label string
 		s.log.Warn("ICE gathering timed out, proceeding with collected candidates.")
 	}
 
+	// Ensure parallel UPnP mapping finished before finalizing candidates (adds 0s when STUN took >=2s).
+	if s.upnpDone != nil {
+		select {
+		case <-s.upnpDone:
+		case <-time.After(1500 * time.Millisecond):
+		}
+	}
+
 	local := s.pc.LocalDescription()
 	if local != nil {
+		if extIP := s.mapper.ExternalIP(); extIP != "" && s.boundPort > 0 {
+			updated := prependUPnPCandidate(local.SDP, extIP, s.boundPort)
+			if updated != local.SDP {
+				s.log.Info("UPnP: Advertised mapped candidate %s:%d", extIP, s.boundPort)
+				local = &webrtc.SessionDescription{Type: local.Type, SDP: updated}
+			}
+		}
 		s.log.Debug("Local ICE candidates: %s", summarizeCandidates(local.SDP))
 	}
 	return local, nil
 }
 
+// prependUPnPCandidate puts the verified UPnP-mapped external UDP endpoint first so CompactSDP
+// keeps it and ICE checks it immediately (even when the remote peer is behind symmetric CGNAT).
+func prependUPnPCandidate(sdp, extIP string, port int) string {
+	target := fmt.Sprintf(" %s %d typ ", extIP, port)
+	cand := fmt.Sprintf("a=candidate:upnp 1 udp 1694498815 %s %d typ srflx raddr 0.0.0.0 rport 0", extIP, port)
+	sep := "\r\n"
+	if !strings.Contains(sdp, "\r\n") {
+		sep = "\n"
+	}
+	lines := strings.Split(sdp, sep)
+	for i, line := range lines {
+		if !strings.HasPrefix(line, "a=candidate:") {
+			continue
+		}
+		if strings.Contains(line, target) {
+			return sdp
+		}
+		out := make([]string, 0, len(lines)+1)
+		out = append(out, lines[:i]...)
+		out = append(out, cand)
+		out = append(out, lines[i:]...)
+		return strings.Join(out, sep)
+	}
+	return sdp
+}
+
 func summarizeCandidates(sdp string) string {
 	var host, srflx, relay, v4, v6 int
+	var srflxList []string
 	for _, line := range strings.Split(sdp, "\n") {
+		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "a=candidate:") {
 			continue
 		}
@@ -170,6 +215,9 @@ func summarizeCandidates(sdp string) string {
 			host++
 		case "srflx":
 			srflx++
+			if len(srflxList) < 6 {
+				srflxList = append(srflxList, fmt.Sprintf("%s:%s", fields[4], fields[5]))
+			}
 		case "relay":
 			relay++
 		}
@@ -179,7 +227,11 @@ func summarizeCandidates(sdp string) string {
 			v4++
 		}
 	}
-	return fmt.Sprintf("host=%d srflx=%d relay=%d (ipv4=%d ipv6=%d)", host, srflx, relay, v4, v6)
+	summary := fmt.Sprintf("host=%d srflx=%d relay=%d (ipv4=%d ipv6=%d)", host, srflx, relay, v4, v6)
+	if len(srflxList) > 0 {
+		summary += " srflx=[" + strings.Join(srflxList, ", ") + "]"
+	}
+	return summary
 }
 
 // CreateOffer creates an SDP offer, sets it as local description, and gathers all ICE candidates.
