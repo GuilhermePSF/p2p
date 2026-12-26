@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=P2P Tunnel
+Comment=Direct peer-to-peer TCP tunnel over WebRTC
+Exec=p2p
+Icon=p2p
+Terminal=false
+Categories=Network;
