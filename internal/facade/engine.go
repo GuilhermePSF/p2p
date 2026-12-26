@@ -160,16 +160,18 @@ func (e *defaultEngine) Host(ctx context.Context, cfg HostConfig) (*SessionState
 
 	token, err := hp.Init(ctx)
 	if err != nil {
-		e.failSetup(ctx, "init host peer", err)
+		e.failSetup(gen, "init host peer", err)
 		return nil, fmt.Errorf("init host peer: %w", err)
 	}
 	e.mu.Lock()
-	if e.gen == gen {
-		e.offerToken = token
+	if e.gen != gen {
+		e.mu.Unlock()
+		return nil, fmt.Errorf("host canceled: session state changed during init")
 	}
+	e.offerToken = token
 	e.mu.Unlock()
 	if err := signaler.PublishOffer(ctx, room, cfg.Password, token); err != nil {
-		e.failSetup(ctx, "publish offer", err)
+		e.failSetup(gen, "publish offer", err)
 		return nil, fmt.Errorf("publish offer: %w", err)
 	}
 
@@ -219,7 +221,7 @@ func (e *defaultEngine) Join(ctx context.Context, cfg JoinConfig) (*SessionState
 	offerToken, err := signaler.GetOffer(offerCtx, room, cfg.Password, peerIPs...)
 	cancelOffer()
 	if err != nil {
-		e.failSetup(ctx, "resolve offer", err)
+		e.failSetup(gen, "resolve offer", err)
 		return nil, fmt.Errorf("room [%s] not found on network: %w", room, err)
 	}
 
@@ -246,15 +248,17 @@ func (e *defaultEngine) Join(ctx context.Context, cfg JoinConfig) (*SessionState
 
 	ansToken, err := cp.Init(joinCtx)
 	if err != nil {
-		e.failSetup(ctx, "init client peer", err)
+		e.failSetup(gen, "init client peer", err)
 		return nil, fmt.Errorf("init client peer: %w", err)
 	}
 
-	// Reflect any fallback port selected by ClientPeer.
+	// Reflect any fallback port selected by ClientPeer and abort if canceled/superseded.
 	e.mu.Lock()
-	if e.gen == gen {
-		e.state.TargetPort = cp.BoundPort()
+	if e.gen != gen {
+		e.mu.Unlock()
+		return nil, fmt.Errorf("join canceled: session state changed during init")
 	}
+	e.state.TargetPort = cp.BoundPort()
 	e.mu.Unlock()
 
 	if err := signaler.PublishAnswerForOffer(ctx, room, cfg.Password, offerToken, ansToken, peerIPs...); err != nil {
@@ -556,11 +560,18 @@ func (e *defaultEngine) resetStateLocked() {
 	e.state.TXRateKBps = 0
 }
 
-func (e *defaultEngine) failSetup(ctx context.Context, stage string, cause error) {
+func (e *defaultEngine) failSetup(gen uint64, stage string, cause error) {
 	e.log.Debug("Setup failed at %s: %v", stage, cause)
-	if err := e.Disconnect(context.WithoutCancel(ctx)); err != nil {
-		e.log.Debug("Disconnect after failed %s: %v", stage, err)
+	e.mu.Lock()
+	if e.gen != gen {
+		e.mu.Unlock()
+		return
 	}
+	e.teardownLocked()
+	e.resetStateLocked()
+	st := e.state
+	e.mu.Unlock()
+	e.events.publish(newEvent("disconnected", &st, "Disconnected"))
 }
 
 func (e *defaultEngine) emit(evType, msg string) {

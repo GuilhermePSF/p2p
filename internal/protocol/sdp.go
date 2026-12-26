@@ -8,6 +8,8 @@ import (
 const (
 	rtcpComponent = "2" // Unused for SCTP WebRTC DataChannels.
 	maxSrflxPerIP = 2
+	maxHostCands  = 6
+	maxSrflxTotal = 6
 )
 
 var virtualBridgeIPs = map[string]struct{}{
@@ -24,13 +26,14 @@ func CompactSDP(sdp string) string {
 	kept := make([]string, 0, len(lines))
 	candSeen := make(map[string]struct{})
 	srflxCount := make(map[string]int)
+	var hostTotal, srflxTotal int
 
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" {
 			continue
 		}
-		if strings.HasPrefix(trimmed, "a=candidate:") && !keepCandidate(trimmed, candSeen, srflxCount) {
+		if strings.HasPrefix(trimmed, "a=candidate:") && !keepCandidate(trimmed, candSeen, srflxCount, &hostTotal, &srflxTotal) {
 			continue
 		}
 		kept = append(kept, trimmed)
@@ -39,7 +42,7 @@ func CompactSDP(sdp string) string {
 	return strings.Join(kept, "\r\n") + "\r\n"
 }
 
-func keepCandidate(line string, seen map[string]struct{}, srflxCount map[string]int) bool {
+func keepCandidate(line string, seen map[string]struct{}, srflxCount map[string]int, hostTotal, srflxTotal *int) bool {
 	fields := strings.Fields(line)
 	if len(fields) >= 2 && fields[1] == rtcpComponent {
 		return false
@@ -58,9 +61,18 @@ func keepCandidate(line string, seen map[string]struct{}, srflxCount map[string]
 	}
 	seen[exactKey] = struct{}{}
 
-	if candType == "srflx" {
+	switch candType {
+	case "srflx":
+		if *srflxTotal >= maxSrflxTotal || srflxCount[ip] >= maxSrflxPerIP {
+			return false
+		}
 		srflxCount[ip]++
-		return srflxCount[ip] <= maxSrflxPerIP
+		*srflxTotal++
+	case "host":
+		if *hostTotal >= maxHostCands {
+			return false
+		}
+		*hostTotal++
 	}
 	return true
 }

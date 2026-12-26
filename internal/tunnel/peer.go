@@ -2,7 +2,7 @@ package tunnel
 
 import (
 	"context"
-	"sync/atomic"
+	"sync"
 	"time"
 
 	"github.com/GuilhermePSF/p2p/internal/logger"
@@ -66,32 +66,39 @@ func monitorConnectionState(session *Session, stats *metrics.StatsTracker, log *
 
 // earlyBuffer captures packets arriving on a DataChannel before its TCP socket is ready to pipe.
 type earlyBuffer struct {
+	mu   sync.Mutex
 	ch   chan []byte
-	open atomic.Bool
+	open bool
 }
 
 func newEarlyBuffer(dc *webrtc.DataChannel, onFull func()) *earlyBuffer {
-	eb := &earlyBuffer{ch: make(chan []byte, 128)}
-	eb.open.Store(true)
+	eb := &earlyBuffer{ch: make(chan []byte, 256), open: true}
 	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
-		if !eb.open.Load() {
-			return
-		}
 		dataCopy := make([]byte, len(msg.Data))
 		copy(dataCopy, msg.Data)
+		eb.mu.Lock()
+		if !eb.open {
+			eb.mu.Unlock()
+			return
+		}
 		select {
 		case eb.ch <- dataCopy:
 		default:
+			eb.mu.Unlock()
 			if onFull != nil {
 				onFull()
 			}
+			return
 		}
+		eb.mu.Unlock()
 	})
 	return eb
 }
 
 func (eb *earlyBuffer) drain() [][]byte {
-	eb.open.Store(false)
+	eb.mu.Lock()
+	eb.open = false
+	eb.mu.Unlock()
 	var out [][]byte
 	for {
 		select {

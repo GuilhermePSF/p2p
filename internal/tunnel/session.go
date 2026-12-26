@@ -175,8 +175,17 @@ func (s *Session) setLocalAndGather(desc webrtc.SessionDescription, label string
 // prependUPnPCandidate puts the verified UPnP-mapped external UDP endpoint first so CompactSDP
 // keeps it and ICE checks it immediately (even when the remote peer is behind symmetric CGNAT).
 func prependUPnPCandidate(sdp, extIP string, port int) string {
-	target := fmt.Sprintf(" %s %d typ ", extIP, port)
-	cand := fmt.Sprintf("a=candidate:upnp 1 udp 1694498815 %s %d typ srflx raddr 0.0.0.0 rport 0", extIP, port)
+	parsed := net.ParseIP(strings.TrimSpace(extIP))
+	if parsed == nil || parsed.IsUnspecified() || parsed.IsLoopback() || port <= 0 || port > 65535 {
+		return sdp
+	}
+	ipStr := parsed.String()
+	raddr := "0.0.0.0"
+	if parsed.To4() == nil {
+		raddr = "::"
+	}
+	target := fmt.Sprintf(" %s %d typ ", ipStr, port)
+	cand := fmt.Sprintf("a=candidate:upnp 1 udp 1694498815 %s %d typ srflx raddr %s rport 0", ipStr, port, raddr)
 	sep := "\r\n"
 	if !strings.Contains(sdp, "\r\n") {
 		sep = "\n"

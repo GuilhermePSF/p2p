@@ -150,13 +150,15 @@ func (m *PortMapper) mapClient(ctx context.Context, client upnpClient, port uint
 	var extIP string
 	if ip, err := client.GetExternalIPAddressCtx(ctx); err != nil {
 		m.log.Debug("UPnP: Failed to query external IP from gateway %s: %v", sc.Location.Host, err)
-	} else if ip != "" {
-		extIP = ip
+	} else if parsed := net.ParseIP(ip); parsed != nil && !parsed.IsUnspecified() && !parsed.IsLoopback() {
+		extIP = parsed.String()
 	}
 
 	m.mu.Lock()
 	m.clients = append(m.clients, client)
-	m.externalIP = extIP
+	if extIP != "" {
+		m.externalIP = extIP
+	}
 	m.mu.Unlock()
 
 	m.log.Info("UPnP: Router port %d mapped successfully to %s:%d (WAN IP: %s)", port, localIP, port, extIP)

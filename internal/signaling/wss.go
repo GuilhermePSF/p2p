@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/GuilhermePSF/p2p/internal/logger"
@@ -27,8 +28,12 @@ var DefaultWssEndpoints = []string{
 }
 
 const (
-	maxWssTokenAge = 2 * time.Minute
-	wssSinceParam  = "2m"
+	maxWssTokenAge      = 2 * time.Minute
+	wssSinceParam       = "2m"
+	wssReadDeadline     = 90 * time.Second
+	wssOfferRefresh     = 45 * time.Second
+	wssHTTPPollInterval = 1500 * time.Millisecond
+	maxWssBodyBytes     = 64 * 1024
 	// Brief window after the first replayed offer so we pick the newest timestamp after a quick restart.
 	wssOfferCollectWindow = 250 * time.Millisecond
 )
@@ -106,7 +111,7 @@ func (w *WssRendezvous) publishAnswerBursts(ctx context.Context, topic, clean, p
 
 func (w *WssRendezvous) publishOfferLoop(ctx context.Context, topic, clean, password, token, initial string) {
 	w.post(ctx, topic, initial)
-	ticker := time.NewTicker(8 * time.Second)
+	ticker := time.NewTicker(wssOfferRefresh)
 	defer ticker.Stop()
 	for {
 		select {
@@ -163,7 +168,14 @@ func (w *WssRendezvous) post(ctx context.Context, topic, message string) {
 		go func(r *http.Request) {
 			resp, err := w.httpClient.Do(r)
 			if err != nil {
+				w.log.Debug("WSS: POST %s failed: %v", r.URL.Host, err)
 				return
+			}
+			if _, derr := io.Copy(io.Discard, io.LimitReader(resp.Body, 4096)); derr != nil {
+				w.log.Debug("WSS: Draining POST body: %v", derr)
+			}
+			if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+				w.log.Debug("WSS: POST %s returned HTTP %d", r.URL.Host, resp.StatusCode)
 			}
 			if cerr := resp.Body.Close(); cerr != nil {
 				w.log.Debug("WSS: Closing POST body: %v", cerr)
@@ -221,6 +233,7 @@ func (w *WssRendezvous) subscribe(ctx context.Context, room, password, topic, ex
 		return false // keep scanning briefly so newer replayed offers win
 	}
 
+	var wsAlive atomic.Int32
 	var wg sync.WaitGroup
 	for _, endpoint := range w.endpoints {
 		u, err := url.Parse(endpoint)
@@ -235,15 +248,15 @@ func (w *WssRendezvous) subscribe(ctx context.Context, room, password, topic, ex
 		wg.Add(1)
 		go func(target string) {
 			defer wg.Done()
-			w.listenWS(subCtx, target, emit)
+			w.listenWS(subCtx, target, &wsAlive, emit)
 		}(wsURL)
 	}
 
-	// HTTP polling fallback for proxies that block WebSockets.
+	// HTTP polling fallback for proxies that block WebSockets (skipped while a WS stream is healthy).
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		w.pollHTTP(subCtx, topic, emit)
+		w.pollHTTP(subCtx, topic, &wsAlive, emit)
 	}()
 
 	if !collectOffers {
@@ -273,7 +286,7 @@ func (w *WssRendezvous) subscribe(ctx context.Context, room, password, topic, ex
 	}
 }
 
-func (w *WssRendezvous) listenWS(ctx context.Context, wsURL string, emit func(string) bool) {
+func (w *WssRendezvous) listenWS(ctx context.Context, wsURL string, wsAlive *atomic.Int32, emit func(string) bool) {
 	backoff := 500 * time.Millisecond
 	for ctx.Err() == nil {
 		conn, resp, err := w.dialer.DialContext(ctx, wsURL, nil)
@@ -292,7 +305,9 @@ func (w *WssRendezvous) listenWS(ctx context.Context, wsURL string, emit func(st
 		}
 		backoff = 500 * time.Millisecond
 
+		wsAlive.Add(1)
 		matched := w.readWSLoop(ctx, wsURL, conn, emit)
+		wsAlive.Add(-1)
 		if cerr := conn.Close(); cerr != nil {
 			w.log.Debug("WSS: Closing websocket %s: %v", wsURL, cerr)
 		}
@@ -303,8 +318,9 @@ func (w *WssRendezvous) listenWS(ctx context.Context, wsURL string, emit func(st
 }
 
 func (w *WssRendezvous) readWSLoop(ctx context.Context, wsURL string, conn *websocket.Conn, emit func(string) bool) bool {
+	conn.SetReadLimit(maxWssBodyBytes)
 	for ctx.Err() == nil {
-		if err := conn.SetReadDeadline(time.Now().Add(4 * time.Second)); err != nil {
+		if err := conn.SetReadDeadline(time.Now().Add(wssReadDeadline)); err != nil {
 			w.log.Debug("WSS: SetReadDeadline %s failed: %v", wsURL, err)
 			return false
 		}
@@ -320,8 +336,8 @@ func (w *WssRendezvous) readWSLoop(ctx context.Context, wsURL string, conn *webs
 	return false
 }
 
-func (w *WssRendezvous) pollHTTP(ctx context.Context, topic string, emit func(string) bool) {
-	ticker := time.NewTicker(600 * time.Millisecond)
+func (w *WssRendezvous) pollHTTP(ctx context.Context, topic string, wsAlive *atomic.Int32, emit func(string) bool) {
+	ticker := time.NewTicker(wssHTTPPollInterval)
 	defer ticker.Stop()
 
 	for {
@@ -329,6 +345,9 @@ func (w *WssRendezvous) pollHTTP(ctx context.Context, topic string, emit func(st
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if wsAlive.Load() > 0 {
+				continue
+			}
 			for _, endpoint := range w.endpoints {
 				if w.pollEndpoint(ctx, endpoint, topic, emit) {
 					return
@@ -348,12 +367,16 @@ func (w *WssRendezvous) pollEndpoint(ctx context.Context, endpoint, topic string
 	if err != nil {
 		return false
 	}
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxWssBodyBytes))
 	if cerr := resp.Body.Close(); cerr != nil {
 		w.log.Debug("WSS: Closing poll body: %v", cerr)
 	}
 	if err != nil {
 		w.log.Debug("WSS: Reading poll body from %s: %v", pollURL, err)
+		return false
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		w.log.Debug("WSS: Poll %s returned HTTP %d", pollURL, resp.StatusCode)
 		return false
 	}
 

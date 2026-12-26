@@ -100,7 +100,7 @@ func (n *DHTNode) publish(ctx context.Context, r role, room, password, token str
 
 	go func() {
 		putOnce(10 * time.Second)
-		runBackoff(ctx, []time.Duration{1 * time.Second, 2 * time.Second, 4 * time.Second, 7 * time.Second, 10 * time.Second}, func() {
+		runBackoff(ctx, []time.Duration{2 * time.Second, 5 * time.Second, 15 * time.Second, 30 * time.Second, 90 * time.Second}, func() {
 			putOnce(12 * time.Second)
 		})
 	}()
@@ -137,6 +137,10 @@ func (n *DHTNode) await(ctx context.Context, r role, room, password string, _ []
 
 // Put announces a signed BEP 44 mutable item under the room's public key and salt.
 func (n *DHTNode) Put(ctx context.Context, target bep44.Target, salt, payload []byte, privKey ed25519.PrivateKey) error {
+	const maxBEP44ValueBytes = 1000
+	if len(payload) > maxBEP44ValueBytes {
+		return fmt.Errorf("bep44 payload too large: %d bytes (max %d)", len(payload), maxBEP44ValueBytes)
+	}
 	_, err := getput.Put(ctx, target, n.server, salt, func(seq int64) bep44.Put {
 		item, err := bep44.NewItem(payload, salt, seq+1, 0, privKey)
 		if err != nil {

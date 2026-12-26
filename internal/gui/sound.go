@@ -3,6 +3,9 @@ package gui
 import (
 	"encoding/binary"
 	"math"
+	"os"
+	"path/filepath"
+	"runtime"
 
 	"github.com/GuilhermePSF/p2p/internal/logger"
 	"github.com/hajimehoshi/ebiten/v2/audio"
@@ -39,8 +42,10 @@ func newSoundBank(log *logger.Logger) *soundBank {
 	var ctx *audio.Context
 	if existing := audio.CurrentContext(); existing != nil {
 		ctx = existing
-	} else {
+	} else if hasAudioDevice() {
 		ctx = audio.NewContext(audioSampleRate)
+	} else if log != nil {
+		log.Debug("GUI audio disabled: no reachable audio backend detected")
 	}
 
 	players := make(map[sfxKind]*audio.Player, len(samples))
@@ -55,6 +60,25 @@ func newSoundBank(log *logger.Logger) *soundBank {
 		players: players,
 		log:     log,
 	}
+}
+
+func hasAudioDevice() bool {
+	if runtime.GOOS != "linux" {
+		return true
+	}
+	if os.Getenv("PULSE_SERVER") != "" {
+		return true
+	}
+	if xdg := os.Getenv("XDG_RUNTIME_DIR"); xdg != "" && filepath.IsAbs(xdg) {
+		//nolint:gosec // checks existence of the user's own PulseAudio/PipeWire socket
+		if _, err := os.Stat(filepath.Join(filepath.Clean(xdg), "pulse", "native")); err == nil {
+			return true
+		}
+	}
+	if entries, err := os.ReadDir("/dev/snd"); err == nil && len(entries) > 0 {
+		return true
+	}
+	return false
 }
 
 func (s *soundBank) play(kind sfxKind) {
