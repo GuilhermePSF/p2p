@@ -1,25 +1,28 @@
 # p2p
 
-`p2p` is a lightweight, decentralized peer-to-peer TCP tunnel bridge written in pure Go. It connects two machines on different networks directly, bypassing residential NAT and firewalls without port forwarding, VPN drivers, or any central server — then exposes any TCP service across that tunnel.
+A personal project I built to learn networking, WebRTC, and Go. `p2p` connects two machines directly over WebRTC DataChannels (no VPN drivers, no background daemon, no custom relay server) and forwards any local TCP port across that tunnel. It builds as a single pure-Go binary (`CGO_ENABLED=0`) with a CLI and a pixel-art desktop GUI.
 
-See the [top-level README](../README.md) for a quick start and [USAGE.md](../USAGE.md) for the full CLI reference.
+## Will it work on my network?
 
----
+`p2p` connects without a relay when:
 
-## Core Principles
+1. **At least one side can accept incoming UDP** (real public IP with UPnP or easy NAT, same LAN, or IPv6).
+2. **The OS firewall lets those UDP packets in.**
+3. **The other side's network allows outgoing UDP.**
 
-- **Direct peer-to-peer data path**: traffic flows exclusively over a direct UDP connection established via WebRTC hole punching. Nothing transits through an intermediary relay unless both sides are behind strict double-NAT and an optional TURN server is configured.
-- **Automatic UPnP router port forwarding**: discovers home gateway routers and forwards a UDP port, converting residential NAT into Full Cone/Open NAT for reliable direct hole punching.
-- **Multi-protocol signaling**: races LAN multicast/broadcast, a public WSS mesh, and the BitTorrent mainline DHT concurrently — all using a single AES-256-GCM envelope with timestamp freshness checks; whichever resolves first wins.
-- **Password-gated encryption**: room code alone is just a public lookup key; an optional password derives the actual session encryption key.
-- **Zero kernel drivers or root permissions**: runs entirely in user space as a portable binary.
-- **Single binary**: no background daemon, no IPC layer. The process you run is the tunnel.
-- **1-to-1 per instance**: each host connects to one peer at a time; run multiple `p2p host` instances with the same target port and different room codes to host several friends simultaneously.
+| Peer A | Peer B | Connects directly? |
+| :--- | :--- | :--- |
+| Same Wi-Fi | Same Wi-Fi | Yes (unless OS firewall drops UDP) |
+| Normal home (easy NAT) | Normal home or strict NAT | Usually yes |
+| Strict home + UPnP (no CGNAT) | Mobile data / strict NAT | Yes (tested in [Field Notes](field-notes.md)) |
+| Normal home + UPnP (no CGNAT) | `eduroam` / campus Wi-Fi | Usually yes (if campus allows outbound UDP) |
+| Strict / CGNAT (no UPnP) | Strict / CGNAT (no UPnP) | No, needs `P2P_TURN_SERVER` |
+| Both have public IPv6 | Both have public IPv6 | Yes (unless firewall drops UDP) |
 
----
+Each host instance is **1-to-1**. To host several friends at once, run separate `p2p host` processes pointing at the same local port with different room codes.
 
-## Further reading
+## Pages
 
-- [Architecture](architecture.md) — package layout and data flow
-- [Signaling Modes](signaling-modes.md) — how two peers find each other
-- [Troubleshooting](troubleshooting.md) — NAT types, firewalls, common errors
+- [How It Works](how-it-works.md): problems I hit and how I solved them.
+- [Field Notes](field-notes.md): real Wi-Fi to mobile data tests, CGNAT, firewall issues, and troubleshooting.
+- [README](https://github.com/GuilhermePSF/p2p#readme) | [INSTALL.md](https://github.com/GuilhermePSF/p2p/blob/main/INSTALL.md) | [USAGE.md](https://github.com/GuilhermePSF/p2p/blob/main/USAGE.md) | [SECURITY.md](https://github.com/GuilhermePSF/p2p/blob/main/SECURITY.md)

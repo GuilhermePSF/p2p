@@ -6,7 +6,7 @@ Thank you for your interest in improving `p2p`. This document outlines the stand
 
 ## 1. AI Usage Policy
 
-We maintain a strict and uncompromising stance regarding automated code generation and AI assistance:
+I keep simple rules around AI-generated code:
 
 ### No AI Code Slop
 - **Do NOT submit unvetted, blindly generated code dumps** produced by Large Language Models or AI tools.
@@ -31,17 +31,14 @@ We maintain a strict and uncompromising stance regarding automated code generati
 
 ## 2. Reporting Security Vulnerabilities
 
-`p2p` establishes direct network tunnels across NAT boundaries and leverages the public BitTorrent DHT for decentralized signaling. Vulnerability hunting and security audits are warmly welcomed and strongly encouraged.
+`p2p` makes direct tunnels across NATs and uses the public BitTorrent DHT for signaling. Bug reports and security audits are welcome.
 
-When reporting a security issue or vulnerability (e.g., denial of service, memory exhaustion, packet injection, encryption bypass, or DHT manipulation):
-
-### Required Breakdown
-Every security report or issue **must** include a comprehensive, step-by-step reproduction breakdown:
+When reporting a security issue (e.g., denial of service, memory exhaustion, packet injection, encryption bypass, or DHT abuse), include:
 
 1. **Environment Details**: Operating system(s), Go version, network topology (symmetric NAT, cone NAT, direct IP, etc.).
 2. **Step-by-Step Reproduction**: Exact CLI commands, configuration options, or UI interactions needed to trigger the flaw.
 3. **Proof-of-Concept (PoC)**: Minimal reproduction script, test payload, or packet capture (`.pcap`) demonstrating the problem.
-4. **Observed vs. Expected Behavior**: What actually happened (e.g., crash, unauthenticated connection, leaked payload) versus what should have happened.
+4. **Observed vs. Expected Behavior**: What happened (e.g., crash, unauthenticated connection, leaked payload) versus what should have happened.
 5. **Impact Analysis**: Threat assessment (local privilege escalation, remote code execution, DoS, traffic interception).
 6. **Suggested Remediation**: If you have identified a fix or mitigation, describe it or include a proposed patch.
 
@@ -87,7 +84,7 @@ Every security report or issue **must** include a comprehensive, step-by-step re
    git checkout -b feat/my-improvement
    ```
 2. Write clean, focused commits with imperative commit messages (e.g., `dht: handle edge case in compact sdp parser`).
-3. Ensure all tests pass with `-race`.
+3. Run all tests with `-race`.
 4. Open a Pull Request against `main`. In your description:
    - State the problem your PR solves.
    - Summarize the architectural or logic changes.

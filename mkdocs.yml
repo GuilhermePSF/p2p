@@ -1,24 +1,26 @@
 site_name: p2p
-site_description: High-performance peer-to-peer TCP tunnel bridge over WebRTC DataChannels
-site_author: p2p contributors
+site_description: Direct peer-to-peer TCP tunnel over WebRTC DataChannels, written in pure Go
+site_author: GuilhermePSF
 site_url: https://guilhermepsf.github.io/p2p/
 repo_url: https://github.com/GuilhermePSF/p2p
 
 theme:
   name: material
+  logo: assets/icon.png
+  favicon: assets/icon.png
   palette:
-    - scheme: slate
-      primary: black
-      accent: deep orange
+    - scheme: default
+      primary: custom
+      accent: custom
       toggle:
         icon: material/weather-night
-        name: Switch to light theme
-    - scheme: default
-      primary: white
-      accent: deep orange
+        name: Switch to dark theme
+    - scheme: slate
+      primary: custom
+      accent: custom
       toggle:
         icon: material/weather-sunny
-        name: Switch to dark theme
+        name: Switch to light theme
   font:
     text: Inter
     code: JetBrains Mono
@@ -47,6 +49,5 @@ markdown_extensions:
 
 nav:
   - Overview: index.md
-  - Architecture: architecture.md
-  - Signaling Modes: signaling-modes.md
-  - Troubleshooting: troubleshooting.md
+  - How It Works: how-it-works.md
+  - Field Notes: field-notes.md

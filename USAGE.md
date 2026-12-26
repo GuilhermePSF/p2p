@@ -1,6 +1,6 @@
 # p2p CLI Usage Guide
 
-`p2p` is a single binary. Running it with no arguments opens the GUI; any subcommand below runs it headless — each invocation owns its own tunnel for as long as the process is alive (there is no background daemon to attach to or detach from).
+`p2p` is a single binary. Running it with no arguments opens the GUI. Any subcommand below runs it headless, and each process owns its tunnel until it exits (no background daemon).
 
 ### Global Flags
 - `--headless`: headless mode (implied by any subcommand; passing `p2p --headless` prints usage instead of launching the GUI).
@@ -53,7 +53,7 @@ Peer connected via direct P2P (WebRTC) — tunneling port 6969
 Tunnel active on port 6969 | RTT: 18 ms | Down: 42.5 KB/s | Up: 128.0 KB/s
 ```
 
-Point any TCP client at `127.0.0.1:6969` — traffic there tunnels straight through to the host's exposed port.
+Point any TCP client at `127.0.0.1:6969`. Traffic there tunnels straight to the host's exposed port.
 
 ### Flags
 - `--room, -r`: room code to join (can also be given as a positional argument).
@@ -68,7 +68,7 @@ Point any TCP client at `127.0.0.1:6969` — traffic there tunnels straight thro
 ```bash
 ./bin/p2p ping CRAFT-89
 ```
-Checks whether a room code is currently advertised on the signaling mesh, without starting a tunnel. Useful to confirm the host is actually up before you try to join.
+Checks whether a room code is currently advertised on the signaling mesh without starting a tunnel. Useful to confirm the host is up before joining.
 
 ### Flags
 - `--password, -x`: must match what the host set, if any.

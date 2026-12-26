@@ -4,7 +4,7 @@
 
 p2p is a personal project built to learn networking, distributed hash tables, and Go.
 
-Traffic is encrypted with WebRTC (DTLS/SCTP) and DHT payloads use AES-256-GCM, but opening network tunnels between machines always carries risk.
+Traffic is encrypted with WebRTC (DTLS/SCTP) and signaling payloads (LAN, WSS, and DHT) use AES-256-GCM, but opening network tunnels between machines always carries risk.
 
 I am not a security professional or an expert in network exploitation. I cannot guarantee this software is 100% bug-free or secure. You run it at your own risk.
 
@@ -23,4 +23,4 @@ Please include:
 4. What happened vs what should happen.
 5. Suggested fix if you have one.
 
-Open an issue on GitHub or email the maintainer.
+Open an issue on GitHub or email me at guilhermepsf23@gmail.com.
