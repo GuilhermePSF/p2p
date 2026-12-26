@@ -6,7 +6,7 @@
 
 ## Prerequisites
 
-- **Go 1.24** or newer: https://go.dev/dl/
+- **Go 1.26** or newer: https://go.dev/dl/
 - Git
 - A C compiler (CGO is required)
 - Platform GUI dependencies:
@@ -17,9 +17,13 @@
 | macOS | Xcode command line tools (`xcode-select --install`) |
 | Windows | a C compiler, e.g. via MSYS2 or TDM-GCC |
 
-On NixOS, these aren't present in a default shell. Wrap build commands in:
+On NixOS, these aren't present in a default shell. Use the repo's `flake.nix`:
 ```bash
-nix-shell -p libGL pkg-config wayland libxkbcommon xorg.libX11 xorg.libXcursor xorg.libXrandr xorg.libXinerama xorg.libXi xorg.libXext xorg.libXxf86vm --run 'make build'
+nix develop -c make build
+```
+or with `nix-shell`:
+```bash
+nix-shell -p libGL pkg-config wayland libxkbcommon libx11 libxcursor libxrandr libxinerama libxi libxext libxxf86vm --run 'make build'
 ```
 
 ---

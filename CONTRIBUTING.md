@@ -66,12 +66,16 @@ Every security report or issue **must** include a comprehensive, step-by-step re
   ```
 - Any new features, protocol adjustments, or bug fixes must include accompanying automated tests (unit tests in `internal/` or end-to-end tests in `test/e2e/`).
 
-### Code Style
-- Run standard Go formatting and vet checks:
+### Code Style & Static Analysis
+- Run the same checks enforced by CI:
   ```bash
   gofmt -s -w .
   go vet ./...
+  golangci-lint run --config=.golangci.yml ./...
+  deadcode ./...
+  govulncheck ./...
   ```
+- Do not ignore errors (`_ = ...`), panic needlessly, or leave `recover()` guards in production code.
 - Keep variable names idiomatic, concise, and intentional. Avoid sprawling helper functions for simple tasks.
 
 ---

@@ -6,15 +6,106 @@ on:
       - main
   pull_request:
 
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: '1.26'
+  MIN_COVERAGE: '45'
+
 jobs:
-  build-test:
+  format-and-hygiene:
+    name: Format, Modules & Error Guards
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.24'
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Check gofmt
+        run: |
+          unformatted=$(gofmt -l cmd/ internal/ test/)
+          if [ -n "$unformatted" ]; then
+            echo "Files not formatted with gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Verify Go modules
+        run: |
+          go mod verify
+          go mod tidy
+          git diff --exit-code go.mod go.sum
+
+      - name: Forbid ignored errors, panic, and recover in production code
+        run: |
+          if grep -rn --include='*.go' --exclude='*_test.go' -E '_ = |panic\(|recover\(' cmd/ internal/; then
+            echo "Found forbidden ignored error (_ =), panic(), or recover() in production code."
+            exit 1
+          fi
+
+  lint:
+    name: Static Analysis (golangci-lint)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Install GUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1-mesa-dev xorg-dev libxkbcommon-dev
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@v7
+        with:
+          version: v2.1
+          args: --config=.golangci.yml
+
+  deadcode-and-vuln:
+    name: Dead Code & Vulnerability Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Install GUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1-mesa-dev xorg-dev libxkbcommon-dev
+
+      - name: Check unreachable code (deadcode)
+        run: |
+          go install golang.org/x/tools/cmd/deadcode@latest
+          out=$(deadcode ./...)
+          if [ -n "$out" ]; then
+            echo "Unreachable code detected:"
+            echo "$out"
+            exit 1
+          fi
+
+      - name: Scan vulnerabilities (govulncheck)
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...
+
+  build-test-coverage:
+    name: Build, Race Tests & Coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
 
       - name: Install GUI build dependencies
         run: |
@@ -27,5 +118,38 @@ jobs:
       - name: Vet
         run: go vet ./...
 
-      - name: Test
-        run: go test ./internal/... -count=1
+      - name: Run unit + E2E tests with race detector and coverage
+        run: |
+          go test -race -count=1 \
+            -coverpkg=./internal/... \
+            -coverprofile=coverage.out \
+            ./internal/... ./test/e2e/...
+
+      - name: Report per-function and package coverage
+        run: |
+          {
+            echo "## Test Coverage Report"
+            echo ""
+            echo "### Packages without test files"
+            for d in cmd/p2p internal/*; do
+              if [ -d "$d" ] && ! ls "$d"/*_test.go >/dev/null 2>&1; then
+                echo "- \`$d\`"
+              fi
+            done
+            echo ""
+            echo "### Function coverage"
+            echo '```text'
+            go tool cover -func=coverage.out
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          total=$(go tool cover -func=coverage.out | awk '/^total:/ {gsub("%", "", $3); print $3}')
+          echo "Total statement coverage: ${total}% (minimum: ${MIN_COVERAGE}%)"
+          awk -v total="$total" -v min="$MIN_COVERAGE" 'BEGIN { exit !(total+0 >= min+0) }'
+
+      - name: Upload coverage profile
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-profile
+          path: coverage.out

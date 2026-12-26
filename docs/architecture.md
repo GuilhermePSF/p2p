@@ -58,7 +58,7 @@ A single logical connection commonly carries multiple concurrent TCP streams (e.
 flowchart TD
     Init["NewSession"] --> UDP["Bind Unified Dual-Stack UDP Socket"]
     UDP --> MUX["webrtc.NewICEUDPMux (Single Fixed Port)"]
-    MUX --> UPnP["Background UPnP / NAT-PMP Router Discovery"]
+    MUX --> UPnP["Background UPnP Router Discovery"]
 
     UPnP -->|Gateway Found| OpenNAT["Auto Map UDP Port -> Full Cone / Open NAT"]
     UPnP -->|No Gateway / Mobile| STUN["STUN Discovery (Google, Cloudflare, Nextcloud 443)"]
@@ -71,7 +71,7 @@ flowchart TD
     Connect -->|Double-NAT Fallback| Relay["Optional TURN Relay (P2P_TURN_SERVER)"]
 ```
 
-1. **UPnP / NAT-PMP IGD port forwarding**: `p2p` discovers local gateway routers with a short timeout and requests an external UDP mapping. If either peer's router supports this, that peer becomes Open NAT, making hole punching reliable even against a strict mobile NAT on the other side. The mapping is deleted on shutdown.
+1. **UPnP IGD port forwarding**: `p2p` discovers local gateway routers with a short timeout and requests an external UDP mapping. If either peer's router supports this, that peer becomes Open NAT, making hole punching reliable even against a strict mobile NAT on the other side. The mapping is deleted on shutdown.
 2. **Unified dual-stack ICE UDP mux**: all ICE traffic multiplexes over a single bound socket instead of randomized ephemeral ports, and native IPv6 candidates are gathered alongside IPv4.
 3. **Port 443 STUN**: includes a STUN server reachable on port 443 to get through firewalls that block non-standard UDP egress.
 4. **Optional TURN fallback**: for double-NAT-to-double-NAT cases with neither UPnP nor IPv6 available, a TURN relay can be configured via `P2P_TURN_SERVER`, `P2P_TURN_USER`, `P2P_TURN_PASS`.
@@ -100,7 +100,6 @@ graph TD
     subgraph core["Core Domain"]
         facade --> tunnel["internal/tunnel"]
         facade --> signaling["internal/signaling"]
-        facade --> sys["internal/sys"]
         facade --> metrics["internal/metrics"]
 
         tunnel --> nat["internal/nat"]
@@ -117,11 +116,10 @@ graph TD
 | :--- | :--- |
 | `internal/facade` | UI-agnostic session engine (`Engine` interface): host/join/disconnect/probe, state machine, event stream. Both the CLI and GUI drive this directly, in-process. |
 | `internal/tunnel` | WebRTC DataChannel tunneling: `HostPeer`, `ClientPeer`, the SCTP↔TCP pipe, heartbeat/RTT. |
-| `internal/signaling` | Multi-tier room discovery: filesystem rendezvous, LAN multicast, WSS mesh, BitTorrent DHT (BEP 44), AES-256-GCM payload encryption. |
-| `internal/nat` | Router port mapping (UPnP IGD v1/v2), NAT-PMP. |
+| `internal/signaling` | Room discovery facade (`RoomSignaler`): races LAN multicast/broadcast, HTTPS/WSS mesh, and BitTorrent DHT (BEP 44) using a unified AES-256-GCM timestamped envelope. |
+| `internal/nat` | Router port mapping (UPnP IGD v1/v2). |
 | `internal/protocol` | Compact SDP serialization, zlib compression, Base64 token codec. |
 | `internal/metrics` | Atomic byte counters, RTT tracking, transfer rate calculation. |
-| `internal/sys` | OS abstractions (process management, console handling). |
 | `internal/cli` | Headless commands (`host`, `join`, `ping`) via Cobra. |
 | `internal/gui` | Native desktop UI (Fyne) — no browser, no webview. |
 | `internal/logger` | Shared structured logger. |

@@ -2,6 +2,9 @@
 
 `p2p` is a single binary. Running it with no arguments opens the GUI; any subcommand below runs it headless — each invocation owns its own tunnel for as long as the process is alive (there is no background daemon to attach to or detach from).
 
+### Global Flags
+- `--headless`: headless mode (implied by any subcommand; passing `p2p --headless` prints usage instead of launching the GUI).
+
 ---
 
 ## 1. Hosting a TCP service
@@ -66,6 +69,9 @@ Point any TCP client at `127.0.0.1:6969` — traffic there tunnels straight thro
 ./bin/p2p ping CRAFT-89
 ```
 Checks whether a room code is currently advertised on the signaling mesh, without starting a tunnel. Useful to confirm the host is actually up before you try to join.
+
+### Flags
+- `--password, -x`: must match what the host set, if any.
 
 ---
 

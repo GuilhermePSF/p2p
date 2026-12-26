@@ -9,8 +9,8 @@ See the [top-level README](../README.md) for a quick start and [USAGE.md](../USA
 ## Core Principles
 
 - **Direct peer-to-peer data path**: traffic flows exclusively over a direct UDP connection established via WebRTC hole punching. Nothing transits through an intermediary relay unless both sides are behind strict double-NAT and an optional TURN server is configured.
-- **Automatic UPnP / NAT-PMP router port forwarding**: discovers home gateway routers and forwards a UDP port, converting residential NAT into Full Cone/Open NAT for reliable direct hole punching.
-- **Multi-protocol signaling**: races local rendezvous, LAN multicast, a public WSS mesh, and the BitTorrent mainline DHT concurrently — whichever resolves first wins.
+- **Automatic UPnP router port forwarding**: discovers home gateway routers and forwards a UDP port, converting residential NAT into Full Cone/Open NAT for reliable direct hole punching.
+- **Multi-protocol signaling**: races LAN multicast/broadcast, a public WSS mesh, and the BitTorrent mainline DHT concurrently — all using a single AES-256-GCM envelope with timestamp freshness checks; whichever resolves first wins.
 - **Password-gated encryption**: room code alone is just a public lookup key; an optional password derives the actual session encryption key.
 - **Zero kernel drivers or root permissions**: runs entirely in user space as a portable binary.
 - **Single binary**: no background daemon, no IPC layer. The process you run is the tunnel.

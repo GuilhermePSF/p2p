@@ -9,35 +9,30 @@ flowchart TD
     RC["Room Code (e.g. CRAFT-89)"] --> P["RoomSignaler"]
 
     subgraph ParallelSignaling["Concurrent signaling, first to respond wins"]
-        P -->|Same machine| FS["Filesystem rendezvous (&lt;1ms)"]
-        P -->|Same subnet| LAN["LAN rendezvous (&lt;10ms)<br/>UDP multicast 239.255.77.88:25550<br/>& subnet broadcast"]
-        P -->|Firewalled internet| WSS["HTTPS/WSS mesh (&lt;500ms)<br/>TLS port 443<br/>Deterministic SHA-256 topics"]
-        P -->|Open internet| DHT["BitTorrent mainline DHT<br/>BEP 44 Kademlia nodes<br/>AES-256-GCM encrypted"]
+        P -->|Same subnet / PC| LAN["LAN rendezvous (&lt;10ms)<br/>UDP multicast 239.255.77.88:25555<br/>broadcast/loopback 25550..25554"]
+        P -->|Firewalled internet| WSS["HTTPS/WSS mesh (&lt;500ms)<br/>TLS port 443<br/>AES-256-GCM + timestamp"]
+        P -->|Open internet| DHT["BitTorrent mainline DHT<br/>BEP 44 Kademlia nodes<br/>AES-256-GCM + timestamp"]
     end
 
-    FS --> R["Offer / Answer resolved"]
-    LAN --> R
+    LAN --> R["Offer / Answer resolved"]
     WSS --> R
     DHT --> R
 ```
 
-### 1. Filesystem rendezvous (sub-millisecond, same machine)
-Two `p2p` processes on the same machine (e.g. testing host and join locally) resolve instantly through a per-user temp directory — useful for local testing, irrelevant across a real network.
+### 1. LAN rendezvous (sub-10ms, same subnet or same PC)
+When two peers are on the same Wi-Fi, local subnet, or machine, `p2p` discovers each other via UDP multicast (`239.255.77.88:25555`), subnet broadcast, loopback, and optional `--peer` direct unicast across ports `25550–25554`, without a single packet leaving the local network.
 
-### 2. LAN rendezvous (sub-10ms, same subnet)
-When two peers are on the same Wi-Fi or local subnet, `p2p` discovers each other via UDP multicast (`239.255.77.88:25550`) and subnet broadcast, without a single packet leaving the local network.
-
-### 3. Public HTTPS/WSS mesh (sub-500ms, over TLS port 443)
+### 2. Public HTTPS/WSS mesh (sub-500ms, over TLS port 443)
 Many restrictive networks (campus Wi-Fi, corporate guest networks, hotels) block raw UDP and BitTorrent DHT traffic via deep packet inspection. To get through without a custom server:
 - The room code becomes a deterministic SHA-256 topic (`p2p-<hash>-o` / `p2p-<hash>-a`).
-- Both peers connect to public WebSocket pubsub endpoints over standard `wss://` (port 443).
-- Traffic looks like ordinary HTTPS, so DPI firewalls don't block it.
+- Both peers connect to public WebSocket pubsub endpoints over standard `wss://` (port 443), with automatic reconnect and HTTP polling fallback.
+- Payloads are sealed with the same AES-256-GCM envelope and authenticated timestamp as LAN and DHT, rejecting wrong passwords and stale messages (`> 2m`).
 
-### 4. Global BitTorrent mainline DHT (BEP 44)
+### 3. Global BitTorrent mainline DHT (BEP 44)
 For fully decentralized rendezvous across the open internet:
 - The room code is hashed (SHA-256) to seed a deterministic Ed25519 keypair.
-- The SDP payload is encrypted with AES-256-GCM using a key derived from the room code **and an optional password** — the room code alone is only a public lookup address, the password actually gates decryption.
-- Stored as a mutable item on the Kademlia DHT.
+- The SDP payload is encrypted with AES-256-GCM using a key derived from the room code **and an optional password** — plaintext legacy items are rejected.
+- Stored as a mutable item on the Kademlia DHT with an authenticated timestamp (`5m` max age).
 - Public DHT nodes only ever see opaque encrypted binary blobs.
 
 ### Payload compaction (the 1000-byte BEP 44 limit)

@@ -18,7 +18,7 @@ WebRTC UDP hole punching relies on how residential routers map internal private 
 ### Symmetric NAT & mitigations
 If both peers are behind strict Symmetric NAT (common on cellular hotspots), standard hole punching can't predict the remote port mapping. `p2p` mitigates this automatically:
 
-- **UPnP port mapping**: if either peer's router supports UPnP/NAT-PMP, that peer becomes Full Cone/Open NAT, which makes hole punching reliable even if the other peer is on a strict mobile NAT.
+- **UPnP port mapping**: if either peer's router supports UPnP, that peer becomes Full Cone/Open NAT, which makes hole punching reliable even if the other peer is on a strict mobile NAT.
 - **Dual-stack IPv6**: native IPv6 candidates bypass NAT entirely where both ends have it.
 - **Port 443 STUN**: a STUN server reachable on port 443 helps on networks with restrictive egress firewalls.
 - **Optional TURN relay**: for double-NAT-to-double-NAT cases with neither UPnP nor IPv6, set:
