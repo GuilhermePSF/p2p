@@ -77,7 +77,8 @@ Checks whether a room code is currently advertised on the signaling mesh, withou
 
 ## 4. The GUI
 
-```bash
-./bin/p2p
-```
-With no arguments, `p2p` opens a native window (Fyne — no browser involved) with the same Host/Join actions and a status panel that's always live, since the GUI *is* the tunnel process, not a client of one.
+Run `p2p` with no arguments to launch the pixel-art desktop GUI (Ebitengine). It provides `HOST` and `JOIN` tabs for `PORT`, `ROOM CODE` (auto-generated on `HOST`), and optional `PASSWORD`, with compact copy/invite icons, a password reveal toggle, a mute toggle, and a disconnect button.
+
+## 5. Multiple Friends (1-to-1 Limit)
+
+Each `p2p host` instance connects to **one peer at a time** (multiplexing multiple TCP streams from that peer). To host for several friends at once, open one `p2p host` instance per friend with the same `--port` and a **different room code** (e.g. `GAME-A`, `GAME-B`). Up to 5 local instances bind unicast/broadcast LAN listeners (`25550–25554`); additional instances still work over multicast, WSS, and DHT.

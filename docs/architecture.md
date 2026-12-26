@@ -121,5 +121,5 @@ graph TD
 | `internal/protocol` | Compact SDP serialization, zlib compression, Base64 token codec. |
 | `internal/metrics` | Atomic byte counters, RTT tracking, transfer rate calculation. |
 | `internal/cli` | Headless commands (`host`, `join`, `ping`) via Cobra. |
-| `internal/gui` | Native desktop UI (Fyne) — no browser, no webview. |
+| `internal/gui` | Native pixel-art desktop GUI built with Ebitengine (`256×160`, integer-scaled `3×`). |
 | `internal/logger` | Shared structured logger. |

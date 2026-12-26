@@ -14,6 +14,7 @@ See the [top-level README](../README.md) for a quick start and [USAGE.md](../USA
 - **Password-gated encryption**: room code alone is just a public lookup key; an optional password derives the actual session encryption key.
 - **Zero kernel drivers or root permissions**: runs entirely in user space as a portable binary.
 - **Single binary**: no background daemon, no IPC layer. The process you run is the tunnel.
+- **1-to-1 per instance**: each host connects to one peer at a time; run multiple `p2p host` instances with the same target port and different room codes to host several friends simultaneously.
 
 ---
 
