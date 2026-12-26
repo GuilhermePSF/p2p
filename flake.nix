@@ -26,7 +26,6 @@
         {
           default = pkgs.mkShell {
             packages = [ pkgs.go pkgs.gcc pkgs.pkg-config ] ++ guiLibs;
-            CGO_ENABLED = "1";
             LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath guiLibs;
           };
         });

@@ -2,10 +2,10 @@
 
 all: build
 
-# CGO is required: the GUI (Fyne) links against system OpenGL/X11/Wayland.
+# Pure Go build (CGO_ENABLED=0); Ebitengine loads Linux display libs at runtime via purego.
 build:
 	@mkdir -p bin
-	CGO_ENABLED=1 go build -o bin/p2p ./cmd/p2p
+	CGO_ENABLED=0 go build -o bin/p2p ./cmd/p2p
 	@echo "Built bin/p2p"
 
 test:

@@ -13,10 +13,6 @@ bin/
 .venv/
 site/
 
-# Cargo build
-target/
-
-# IDE / editor / tool config
+# IDE / editor config
 .vscode/
 .idea/
-.claude/
