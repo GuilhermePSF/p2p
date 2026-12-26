@@ -1,6 +1,12 @@
 # p2p CLI Usage Guide
 
-`p2p` is a single binary. Running it with no arguments opens the GUI. Any subcommand below runs it headless, and each process owns its tunnel until it exits (no background daemon).
+`p2p` is a single binary. Running it with no arguments opens the GUI (default port `25565`). Any subcommand below runs it headless (CLI `host` and `join` default to port `8080`), and each process owns its tunnel until it exits (no background daemon).
+
+Global flags:
+- `-v`, `--verbose`: print live signaling, UPnP, and WebRTC ICE logs to stderr.
+- `--headless`: optional flag for discoverability (`p2p --headless` prints usage instead of launching the GUI).
+
+Environment variables (optional TURN relay fallback): `P2P_TURN_SERVER`, `P2P_TURN_USER`, `P2P_TURN_PASS`.
 
 ### Global Flags
 - `--headless`: headless mode (implied by any subcommand; passing `p2p --headless` prints usage instead of launching the GUI).
@@ -44,10 +50,8 @@ Press `Ctrl+C` to disconnect and exit.
 **Output**:
 ```
 Searching for room [CRAFT-89] on the signaling mesh...
-Connected to room [CRAFT-89]
-  Local port : 127.0.0.1:6969
-
-Tunnel active on port 6969. (Ctrl+C to disconnect)
+Joined room [CRAFT-89] — waiting for direct P2P handshake...
+  Local port : 127.0.0.1:6969 (Ctrl+C to disconnect)
 
 Peer connected via direct P2P (WebRTC) — tunneling port 6969
 Tunnel active on port 6969 | RTT: 18 ms | Down: 42.5 KB/s | Up: 128.0 KB/s

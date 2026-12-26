@@ -11,6 +11,7 @@
         let
           pkgs = import nixpkgs { inherit system; };
           guiLibs = with pkgs; [
+            alsa-lib
             libGL
             wayland
             libxkbcommon

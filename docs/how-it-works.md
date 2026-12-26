@@ -29,7 +29,7 @@ flowchart TD
 - On the same subnet or PC, LAN multicast, broadcast, loopback, and optional `--peer` unicast find each other without leaving the local network.
 - On firewalled Wi-Fi (campus, hotel), public `ntfy` endpoints run over TLS port 443 using SHA-256 topics (`p2p-<hash>-o` / `p2p-<hash>-a`), with HTTP polling fallback. No plaintext room codes are sent.
 - On the open internet, BitTorrent Mainline DHT (BEP 44) stores a mutable item signed with an Ed25519 keypair derived from the room code.
-- All three use the same AES-256-GCM envelope with a timestamp check (`2m` max age on WSS, `5m` on DHT). The room code is only a lookup key. If you set a password, it derives the session key.
+- All three use the same AES-256-GCM envelope with a timestamp check (`2m` max age on LAN and WSS, `5m` on DHT). The room code and optional password derive the key via SHA-256.
 
 ## 2. Fitting WebRTC SDP into 1,000 bytes
 
@@ -37,8 +37,8 @@ BEP 44 drops values larger than 1,000 bytes, while a raw WebRTC SDP is often ove
 
 - Exclude virtual bridge interfaces (Docker, `br-*`, `veth`, `virbr`, `tailscale`) during ICE gathering.
 - Drop unused RTCP component (`2`) candidates and duplicate `ip:port:type` entries.
-- Cap `srflx` candidates at `2` per IP (`maxSrflxPerIP = 2`).
-- zlib-compress the SDP.
+- Cap `host` candidates at `6`, `srflx` at `2` per IP and `6` total (`maxSrflxPerIP = 2`, `maxSrflxTotal = 6`).
+- zlib-compress the JSON-wrapped `CompactSDP` payload.
 
 ## 3. Keeping UPnP from getting dropped
 
@@ -58,7 +58,7 @@ Sending multiple TCP connections through one DataChannel causes head-of-line blo
 
 - There is one `control` channel for ping/pong RTT, and each accepted TCP connection gets its own `stream-<id>` DataChannel. Closing one stream leaves the rest alone.
 - `TCP_NODELAY` is set on both loopback and target sockets to skip Nagle delays.
-- Byte buffers are reused with `sync.Pool` on the hot path.
+- Byte buffers on the TCP-to-DataChannel path are reused with `sync.Pool`.
 - `OnMessage` pushes into a buffered channel drained by a separate writer goroutine, and handlers attach before dialing local TCP so early bytes aren't lost.
 - ICE `Disconnected` is treated as temporary. Only `Failed` or `Closed` tear down the session.
 
