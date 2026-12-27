@@ -18,6 +18,7 @@ These are notes from testing `p2p` between two real Linux machines: one on home 
 | `MOB-TEST-8` | Home Wi-Fi to mobile data, router UPnP on | Failed after 90s | Router mapped port `59608`, but the offer didn't put it ahead of `CompactSDP`'s 2-per-IP `srflx` cap. |
 | `MOB-TEST-10` | Home Wi-Fi to mobile data, UPnP on + fix (`ef7f119`) | Connected in ~2s, `25-28 ms` RTT, `HTTP 200` | Putting `203.0.113.10:38268` first let both strict NATs connect with no relay. |
 | Follow-up | Disconnect, reconnect (same room), and Ebitengine GUI | Worked | Host released `38268`, mapped `46693`, advertised it, and re-armed cleanly. |
+| Linux host + Windows peer | Cross-compiled `bin/p2p.exe` (`c9f9bbb`), Bun server on port `3000` | Worked (a bit slow) | Windows peer opened the Bun page directly in their browser over the tunnel. |
 
 ## What the `-v` logs showed (`MOB-TEST-10`)
 
@@ -60,7 +61,7 @@ See the compatibility table on the [overview page](index.md#will-it-work-on-my-n
 ### 1. OS firewall
 
 - **NixOS / Linux:** strict default firewalls silently drop incoming UDP (even on the same LAN). Both sides sit on `P2P Connection State: connecting` and fail after ~90s (or `stream-1 did not open within 30s`). To test it, stop the firewall briefly (e.g. `sudo systemctl stop firewall` on NixOS), confirm it connects, then turn it back on (`sudo systemctl start firewall`).
-- **Windows:** Windows Defender Firewall normally asks to allow `p2p.exe` on first launch. If you clicked Cancel, allow it under Windows Security > Firewall & network protection > Allow an app through firewall (Private and Public). Note: I haven't tested the latest pure-Go build on Windows yet.
+- **Windows:** Windows Defender Firewall normally asks to allow `p2p.exe` on first launch. If you clicked Cancel, allow it under Windows Security > Firewall & network protection > Allow an app through firewall (Private and Public). Tested joining a Linux host with the cross-compiled `p2p.exe` (`c9f9bbb`): worked, including opening a Bun dev server on port `3000` in the Windows browser (felt a bit slow).
 
 ### 2. CGNAT
 
