@@ -1,0 +1,853 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Direct peer-to-peer TCP tunnel over WebRTC DataChannels, written in pure Go">
+      
+      
+        <meta name="author" content="GuilhermePSF">
+      
+      
+        <link rel="canonical" href="https://guilhermepsf.github.io/p2p/field-notes/">
+      
+      
+        <link rel="prev" href="../how-it-works/">
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/icon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Field Notes - p2p</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Inter:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Inter";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../stylesheets/rustbook.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#field-notes-troubleshooting" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="p2p" class="md-header__button md-logo" aria-label="p2p" data-md-component="logo">
+      
+  <img src="../assets/icon.png" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            p2p
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Field Notes
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark theme"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark theme" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light theme"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light theme" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/GuilhermePSF/p2p" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="p2p" class="md-nav__button md-logo" aria-label="p2p" data-md-component="logo">
+      
+  <img src="../assets/icon.png" alt="logo">
+
+    </a>
+    p2p
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/GuilhermePSF/p2p" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../how-it-works/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How It Works
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Field Notes
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Field Notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#test-setup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Test setup
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#results" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Results
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-the-v-logs-showed-mob-test-10" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the -v logs showed (MOB-TEST-10)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="What the -v logs showed (MOB-TEST-10)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fixes-from-these-tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixes from these tests
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#quirks-seen-on-public-ntfy-mirrors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Quirks seen on public ntfy mirrors
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#troubleshooting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Troubleshooting
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Troubleshooting">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1-os-firewall" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. OS firewall
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2-cgnat" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. CGNAT
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3-common-errors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Common errors
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reading-v-logs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading -v logs
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#test-setup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Test setup
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#results" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Results
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-the-v-logs-showed-mob-test-10" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the -v logs showed (MOB-TEST-10)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="What the -v logs showed (MOB-TEST-10)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fixes-from-these-tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixes from these tests
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#quirks-seen-on-public-ntfy-mirrors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Quirks seen on public ntfy mirrors
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#troubleshooting" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Troubleshooting
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Troubleshooting">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1-os-firewall" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. OS firewall
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2-cgnat" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. CGNAT
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3-common-errors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Common errors
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reading-v-logs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading -v logs
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="field-notes-troubleshooting">Field Notes &amp; Troubleshooting</h1>
+<p>These are notes from testing <code>p2p</code> between two real Linux machines: one on home Wi-Fi and one on mobile data (USB tether). It covers why each run passed or failed, what I changed, and what to check when a tunnel won't connect.</p>
+<h2 id="test-setup">Test setup</h2>
+<ul>
+<li><strong>Machine 1 (host):</strong> NixOS on home Wi-Fi (<code>192.168.1.10</code>), router <code>192.168.1.1</code>, real public IPv4 <code>203.0.113.10</code> (example IP, matched <code>curl -4 https://api.ipify.org</code>, so no ISP double-NAT), plus global IPv6.</li>
+<li><strong>Machine 2 (join):</strong> USB-tethered mobile data, IPv4-only (<code>ipv6=0</code>), carrier IP <code>198.51.100.20</code> (example IP, CGNAT).</li>
+<li><strong>Target service:</strong> <code>python3 -m http.server 8080 --bind 127.0.0.1</code> on Machine 1; <code>curl -I http://127.0.0.1:8081</code> on Machine 2.</li>
+</ul>
+<h2 id="results">Results</h2>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Run</th>
+<th style="text-align: left;">Setup</th>
+<th style="text-align: left;">Result</th>
+<th style="text-align: left;">What happened</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>MOB-TEST-4</code></td>
+<td style="text-align: left;">Same Wi-Fi, NixOS <code>firewall.service</code> on</td>
+<td style="text-align: left;">Failed after 90s</td>
+<td style="text-align: left;">NixOS's default firewall silently dropped incoming UDP packets, even on LAN.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>MOB-TEST-6</code></td>
+<td style="text-align: left;">Same Wi-Fi, NixOS <code>firewall.service</code> off</td>
+<td style="text-align: left;">Connected in 1s, <code>8-13 ms</code> RTT, <code>HTTP 200</code></td>
+<td style="text-align: left;">Signaling and WebRTC worked; the OS firewall was the only blocker.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>MOB-TEST-7</code></td>
+<td style="text-align: left;">Home Wi-Fi to mobile data, router UPnP off</td>
+<td style="text-align: left;">Failed (<code>stream-1</code> timed out in 30s)</td>
+<td style="text-align: left;">Both the home router and the mobile carrier behaved like strict (symmetric) NATs.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>MOB-TEST-8</code></td>
+<td style="text-align: left;">Home Wi-Fi to mobile data, router UPnP on</td>
+<td style="text-align: left;">Failed after 90s</td>
+<td style="text-align: left;">Router mapped port <code>59608</code>, but the offer didn't put it ahead of <code>CompactSDP</code>'s 2-per-IP <code>srflx</code> cap.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>MOB-TEST-10</code></td>
+<td style="text-align: left;">Home Wi-Fi to mobile data, UPnP on + fix (<code>ef7f119</code>)</td>
+<td style="text-align: left;">Connected in ~2s, <code>25-28 ms</code> RTT, <code>HTTP 200</code></td>
+<td style="text-align: left;">Putting <code>203.0.113.10:38268</code> first let both strict NATs connect with no relay.</td>
+</tr>
+<tr>
+<td style="text-align: left;">Follow-up</td>
+<td style="text-align: left;">Disconnect, reconnect (same room), and Ebitengine GUI</td>
+<td style="text-align: left;">Worked</td>
+<td style="text-align: left;">Host released <code>38268</code>, mapped <code>46693</code>, advertised it, and re-armed cleanly.</td>
+</tr>
+<tr>
+<td style="text-align: left;">Linux host + Windows peer</td>
+<td style="text-align: left;">Cross-compiled <code>bin/p2p.exe</code> (<code>c9f9bbb</code>), Bun server on port <code>3000</code></td>
+<td style="text-align: left;">Worked (a bit slow)</td>
+<td style="text-align: left;">Windows peer opened the Bun page directly in their browser over the tunnel.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="what-the-v-logs-showed-mob-test-10">What the <code>-v</code> logs showed (<code>MOB-TEST-10</code>)</h2>
+<p>Once I printed every <code>srflx</code> endpoint under <code>-v</code>, the bug was obvious:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a># Machine 1 (home Wi-Fi) — public/LAN IPs replaced with RFC 5737 examples
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>UPnP: Router port 38268 mapped successfully to 192.168.1.10:38268 (WAN IP: 203.0.113.10)
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>UPnP: Advertised mapped candidate 203.0.113.10:38268
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>Local ICE candidates: host=18 srflx=43 relay=0 (ipv4=29 ipv6=32)
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>  srflx=[203.0.113.10:38268, 203.0.113.10:50839, 203.0.113.10:50839, 203.0.113.10:35905, ...]
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a># Machine 2 (mobile data)
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>Local ICE candidates: host=4 srflx=14 relay=0 (ipv4=18 ipv6=0)
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>  srflx=[198.51.100.20:54587, 198.51.100.20:54587, 198.51.100.20:54564, 198.51.100.20:54586, ...]
+</code></pre></div>
+<p>Both sides picked a different random external port for each STUN server:</p>
+<ul>
+<li>Home router (STUN): <code>50839</code>, <code>35905</code>, <code>44687</code></li>
+<li>Mobile carrier (STUN): <code>54587</code>, <code>54564</code>, <code>54586</code></li>
+</ul>
+<p>Hole punching can't guess two random ports at once. UPnP solved it because the home router held <code>203.0.113.10:38268</code> open to <code>192.168.1.10:38268</code>. Prepending it meant <code>CompactSDP</code> kept that address instead of two random STUN ports.</p>
+<h3 id="fixes-from-these-tests">Fixes from these tests</h3>
+<ol>
+<li><strong>Wait for UPnP and put it first</strong> (<code>internal/tunnel/session.go</code>): wait up to <code>1.5s</code> for the parallel UPnP mapping, then prepend <code>&lt;externalIP&gt;:&lt;boundPort&gt;</code> as the first ICE candidate.</li>
+<li><strong>Parallel UPnP discovery</strong> (<code>internal/nat/upnp.go</code>): query <code>WANIPConnection1</code> and <code>WANPPPConnection1</code> in parallel with a <code>3s</code> timeout so neither starves the other's <code>&gt;=1s</code> SSDP timeout.</li>
+<li><strong>Offer-bound signaling and cleaner re-arm</strong> (<code>internal/signaling</code>, <code>internal/facade</code>): bind answers to the active offer tag, pick the newest replayed WSS offer, stop polling once an answer is applied, and back off on flaky WS mirrors.</li>
+<li><strong>Better <code>-v</code> output</strong>: print <code>srflx=[ip:port, ...]</code> on local and remote SDPs, and wait until the WebRTC handshake finishes before printing "Connected".</li>
+</ol>
+<h3 id="quirks-seen-on-public-ntfy-mirrors">Quirks seen on public <code>ntfy</code> mirrors</h3>
+<p>In <code>-v</code> logs, <code>ntfy.envs.net</code>, <code>ntfy.tedomum.fr</code>, and <code>ntfy.adminforge.de</code> often returned <code>websocket: bad handshake</code>, and <code>ntfy.sh</code> over IPv6 returned <code>connection refused</code>. Because <code>p2p</code> races multiple endpoints with HTTP polling, <code>ntfy.sh</code> over IPv4 still resolved rooms in under 1 second.</p>
+<h2 id="troubleshooting">Troubleshooting</h2>
+<p>See the compatibility table on the <a href="../#will-it-work-on-my-network">overview page</a>. If a tunnel doesn't connect, check these in order:</p>
+<h3 id="1-os-firewall">1. OS firewall</h3>
+<ul>
+<li><strong>NixOS / Linux:</strong> strict default firewalls silently drop incoming UDP (even on the same LAN). Both sides sit on <code>P2P Connection State: connecting</code> and fail after ~90s (or <code>stream-1 did not open within 30s</code>). To test it, stop the firewall briefly (e.g. <code>sudo systemctl stop firewall</code> on NixOS), confirm it connects, then turn it back on (<code>sudo systemctl start firewall</code>).</li>
+<li><strong>Windows:</strong> Windows Defender Firewall normally asks to allow <code>p2p.exe</code> on first launch. If you clicked Cancel, allow it under Windows Security &gt; Firewall &amp; network protection &gt; Allow an app through firewall (Private and Public). Tested joining a Linux host with the cross-compiled <code>p2p.exe</code> (<code>c9f9bbb</code>): worked, including opening a Bun dev server on port <code>3000</code> in the Windows browser (felt a bit slow).</li>
+</ul>
+<h3 id="2-cgnat">2. CGNAT</h3>
+<p>Normally your house gets its own public IP. With <strong>CGNAT</strong> (Carrier-Grade NAT), your ISP shares one public IP across many customers, like a second router you don't control. UPnP won't work on that side.</p>
+<ul>
+<li>Almost always CGNAT: mobile data (4G/5G/hotspot), Starlink, hotel/cafe Wi-Fi, some newer fiber ISPs.</li>
+<li>Usually a real public IP: traditional home cable/DSL/fiber plans.</li>
+<li>Quick check: compare your router's WAN IP with <code>curl -4 https://api.ipify.org</code>. If they differ (or the WAN IP is in <code>100.64.x.x</code> to <code>100.127.x.x</code>), that side is behind CGNAT.</li>
+</ul>
+<p>If both sides are behind strict NAT or CGNAT with no UPnP and no IPv6, set a TURN relay (public demo relays are rate-limited and untrusted for metadata, though payload traffic stays DTLS-encrypted; a self-hosted <code>coturn</code> works best):</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="nb">export</span><span class="w"> </span><span class="nv">P2P_TURN_SERVER</span><span class="o">=</span><span class="s2">"turn:your-turn-server.example:443"</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="nb">export</span><span class="w"> </span><span class="nv">P2P_TURN_USER</span><span class="o">=</span><span class="s2">"your-user"</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="nb">export</span><span class="w"> </span><span class="nv">P2P_TURN_PASS</span><span class="o">=</span><span class="s2">"your-pass"</span>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>./bin/p2p<span class="w"> </span>host<span class="w"> </span>-p<span class="w"> </span><span class="m">8080</span>
+</code></pre></div>
+<h3 id="3-common-errors">3. Common errors</h3>
+<ul>
+<li><strong>Room code not resolving:</strong> check that both sides use the exact same room code. If the network blocks DHT UDP, <code>p2p</code> falls back to WSS over TLS port 443.</li>
+<li><strong>Different local port chosen on <code>join</code>:</strong> if your requested <code>--port</code> is already busy, <code>p2p join</code> falls back to the next free port (<code>port+1..port+9</code>, or an ephemeral port) and prints the actual <code>Local port</code> bound.</li>
+<li><strong>Connection accepted, then resets or hangs:</strong> check that the target service is listening on the host's port (<code>p2p host</code> warns at startup if nothing is listening yet).</li>
+</ul>
+<h2 id="reading-v-logs">Reading <code>-v</code> logs</h2>
+<p>Pass <code>-v</code> or <code>--verbose</code> to <code>p2p host</code> or <code>p2p join</code> to print debug logs to stderr:</p>
+<ul>
+<li><code>UPnP: Router port &lt;port&gt; mapped successfully ...</code> and <code>UPnP: Advertised mapped candidate &lt;ip&gt;:&lt;port&gt;</code>: UPnP worked and the mapped port is first in the SDP.</li>
+<li><code>Local/Remote ICE candidates: ... srflx=[...]</code>: different ports for the same IP mean that side is behind a strict (symmetric) NAT.</li>
+<li><code>Resolved offer/answer ... via LAN|WSS|DHT</code>: shows which signaling transport won.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.sections", "navigation.expand", "content.code.copy"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
